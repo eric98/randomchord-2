@@ -674,7 +674,7 @@
       ? `<small>${info.alternatives.map(id => esc(t('sc.' + id))).join(' · ')}</small>` : '';
     $('#scale').innerHTML = show
       ? `<b>${esc(t('sc.' + info.scaleId))}</b> ${info.scale.map(x => `<span class="${tones.some(y => y.pc === x.pc) ? 'ct' : ''}">${esc(x.name)}</span>`).join(' ')}${alternatives}`
-      : esc(t('h.hidden'));
+      : esc(t(scaleMode ? 'h.hiddenScale' : 'h.hidden'));
   }
   function rel(ms) {
     if (ms <= 60e3) return t('rel.now');

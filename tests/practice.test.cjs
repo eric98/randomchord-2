@@ -672,6 +672,21 @@ test('El botó i la tecla H actualitzen l’ajuda del mateix acord sense esborra
   assert.equal(ctx.SRS.history.sessions[0].assisted, 1);
 });
 
+test('El missatge de la tecla H distingeix les notes de l’escala en cada idioma', () => {
+  const { el, set } = setup(fixed);
+  for (const [lang, notes, scale] of [
+    ['ca', 'Prem H per veure les notes', "Prem H per veure l'escala"],
+    ['es', 'Pulsa H para ver las notas', 'Pulsa H para ver la escala'],
+    ['en', 'Press H to see the notes', 'Press H to see the scale']
+  ]) {
+    set('lang', lang);
+    for (const mode of ['arp', 'scale', 'perm']) {
+      set('mode', mode);
+      assert.equal(el('scale').innerHTML.replaceAll('&#39;', "'"), mode === 'scale' ? scale : notes);
+    }
+  }
+});
+
 test('L’ajuda comença apagada i no apareix sola en cap nivell', async () => {
   for (const advance of ['tempo', 'complete']) {
     const { P, S, play, tick } = setup({ advance, countIn: false, bpm: 120, welcomed: true });
