@@ -1,0 +1,1219 @@
+/* RandomChord — estat de l’aplicació, bucle de pràctica, avaluació de cada acord i vistes. */
+{
+  const $ = s => document.querySelector(s);
+  const $$ = s => [...document.querySelectorAll(s)];
+  const Th = window.Theory, A = window.AudioEngine, Pi = window.Pitch, N = window.Notation, SRS = window.SRS, I18N = window.I18N;
+  const mod = Th.mod;
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const pickA = a => a[Math.floor(Math.random() * a.length)];
+
+  // Sorteig independent. Amb tres escales descartem el 255 per donar 85 valors a cadascuna.
+  function pickScale(options) {
+    if (!window.crypto?.getRandomValues) return pickA(options);
+    const byte = new Uint8Array(1);
+    const limit = 256 - 256 % options.length;
+    do { window.crypto.getRandomValues(byte); } while (byte[0] >= limit);
+    return options[byte[0] % options.length];
+  }
+
+  // ---------------- Configuració ----------------
+  const SCORED = ['arp', 'perm'];
+  const MODES = [...SCORED, 'scale'];
+  const BEATS = Array.from({ length: 11 }, (_, i) => i + 2);
+  const SESSION_QUALS = Th.QUALITY_ORDER.filter(q => !['7sus4', '6', 'm6'].includes(q));
+  const DEGREES = [1, 3, 5, 7, 9, 11, 13];
+  const DEF = {
+    lang: 'ca', instr: 'C', clef: 'treble', notation: 'jazz',
+    mode: 'arp', permDegs: [1, 3, 5, 7], source: 'srs', prog: 'ii-V-I', progKey: 0, keyMode: 'cycle', custom: 'Dm7 G7 | Cmaj7 | Cm7 F7 | Bbmaj7',
+    quals: ['maj7', '7', 'm7', 'm7b5'], roots: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+    bpm: 80, beats: 4, style: 'swing', advance: 'tempo', hints: 'never',
+    permVoice: true, permRhythm: [8, 8, 8, 8, 8, 8, 8],
+    vol: { master: 0.95, click: 0.6, bass: 0.8, keys: 0.6, drums: 0.55, perm: 0.65 },
+    click: 'countin', countIn: true,
+    thr: 1, soft: false, newPer: 8, outFail: false, recordAll: true,
+    ramp: false, rampN: 8, rampS: 4,
+    sens: 0.5, hold: 70, aec: false, floor: 0.004, dev: '', welcomed: false
+  };
+  const SETTINGS = {
+    instr: ['instr', 'clef', 'notation', 'lang'],
+    mic: ['dev', 'sens', 'hold', 'aec', 'floor'],
+    sound: ['style', 'vol', 'click', 'countIn'],
+    srs: ['thr', 'soft', 'newPer', 'outFail', 'recordAll'],
+    ramp: ['ramp', 'rampN', 'rampS']
+  };
+  function loadS() {
+    try { const v = JSON.parse(localStorage.getItem('rc2.settings')); if (v) return { ...DEF, ...v, vol: { ...DEF.vol, ...(v.vol || {}) } }; } catch (e) { /* */ }
+    return { ...DEF, vol: { ...DEF.vol } };
+  }
+  const S = loadS();
+  const saveS = () => { try { localStorage.setItem('rc2.settings', JSON.stringify(S)); } catch (e) { /* */ } };
+
+  // La versió anterior desava automàticament l’idioma del navegador.
+  if ((S.v || 0) < 3 || !Object.hasOwn(I18N, S.lang)) S.lang = 'ca';
+  if ((S.v || 0) < 4) {
+    // Actualitza només l’antic valor per defecte i conserva la resta de la mescla.
+    if (S.vol.master === 0.85) S.vol.master = DEF.vol.master;
+  }
+  if ((S.v || 0) < 5) {
+    // Conserva els graus personalitzats i substitueix el valor inicial de la versió anterior.
+    if (S.permDegs.join() === '1,3,5,7,9') S.permDegs = DEF.permDegs;
+  }
+  if ((S.v || 0) < 6) S.aec = DEF.aec;
+  if ((S.v || 0) < 7) {
+    S.quals = S.quals.filter(q => SESSION_QUALS.includes(q));
+    if (!S.quals.length) S.quals = DEF.quals.slice();
+    S.v = 7; saveS();
+  }
+
+  if ((S.v || 0) < 8) {
+    // Conserva una durada vàlida si ja s’havia triat per a la roda activa.
+    if (S.source === 'prog' && S.progBeats) S.beats = S.progBeats;
+    delete S.progBeats;
+    S.beats = Math.max(2, Math.min(12, Math.round(+S.beats) || DEF.beats));
+    S.v = 8; saveS();
+  }
+
+  if ('showHeard' in S) { delete S.showHeard; saveS(); }
+  if (!['always', 'never'].includes(S.hints)) { S.hints = DEF.hints; saveS(); }
+  if (!MODES.includes(S.mode)) { S.mode = DEF.mode; saveS(); }
+
+  const t = (k, v) => {
+    let s = (I18N[S.lang] || {})[k] ?? I18N.ca[k] ?? k;
+    if (v) for (const x in v) s = s.split('{' + x + '}').join(v[x]);
+    return s;
+  };
+  function applyI18n() {
+    document.documentElement.lang = S.lang;
+    for (const el of $$('[data-i18n]')) el.textContent = t(el.dataset.i18n);
+    for (const el of $$('[data-aria]')) el.setAttribute('aria-label', t(el.dataset.aria));
+    for (const el of $$('[data-title]')) el.title = t(el.dataset.title);
+    $('#streak').title = t('streak.title');
+  }
+
+  const INSTR = { C: 0, Bb: 2, Eb: 9, F: 7 };
+  const tr = () => INSTR[S.instr] ?? 0;
+  const timed = () => S.advance === 'tempo';
+  function enterScale() {
+    S.scoredSource ??= S.source;
+    S.scoredAdvance ??= S.advance;
+    if (S.source === 'srs') S.source = 'prog';
+    S.advance = 'tempo';
+  }
+  if (S.mode === 'scale') { enterScale(); saveS(); }
+  // En els acords sus4, la quarta ocupa el lloc de la tercera. En els acords de sisena, la sisena ocupa el lloc de la setena.
+  function degTone(info, d) { return d <= 7 ? info.tones[[1, 3, 5, 7].indexOf(d)] : info.tens.find(x => x.deg === d) || null; }
+  function selectedTones(info) {
+    const pool = S.permDegs.map(d => degTone(info, d)).filter(Boolean);
+    return pool.length ? pool : [info.tones[0]];
+  }
+  const permutation = ch => ch.perm || (ch.perm = makePerm(ch.info));
+  const intervals = tones => tones.map(x => x.semis + (x.deg > 7 ? 12 : 0));
+  let lastPermSig = '';
+  function makePerm(info) {
+    const pool = selectedTones(info);
+    let p, n = 0;
+    do { p = SRS.shuffle(pool.slice()); } while (pool.length > 2 && p.map(x => x.deg).join() === lastPermSig && n++ < 12);
+    lastPermSig = p.map(x => x.deg).join();
+    return p;
+  }
+  const uniqTones = arr => { const seen = new Set(); return arr.filter(x => !seen.has(x.label) && seen.add(x.label)); };
+  const SOURCES = ['srs', 'prog', 'fourths', 'random'];
+  const STYLES = ['swing', 'bossa', 'reggae', 'ballad', 'simple', 'pad', 'click'];
+  const FLAT = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'];
+  const SHARP = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+  const quals = () => (S.quals.length ? S.quals : ['maj7']);
+  const needsRoot = () => S.source !== 'prog' && !S.roots.length;
+  const roots = () => (S.roots.length ? S.roots : [0]);
+  const hasNinth = () => S.mode !== 'scale' && S.permDegs.includes(9);
+  // L’acord que ja sona pot conservar la permutació anterior fins al proper canvi.
+  function includesNinth(ch) {
+    return ch.ninth || ch.q.endsWith('b9') || (ch.perm && S.mode === 'perm' ? ch.perm.some(n => n.deg === 9) : hasNinth());
+  }
+  const symHTML = (pc, q, ninth = hasNinth()) => { const s = Th.symbol(pc, q, S.notation, ninth); return `<span class="r">${s.root}</span><span class="a">${s.acc}</span><span class="q">${s.suf}</span>`; };
+  const symText = (pc, q, ninth = hasNinth()) => Th.symbolText(pc, q, S.notation, ninth);
+  const keyName = pc => { const r = Th.spellRoot(pc, 'maj7'); return Th.LETTERS[r.l] + Th.ACC[r.a]; };
+
+  // ---------------- Estat de la pràctica ----------------
+  const P = {
+    playing: false, paused: false, line: [], si: 0, sBeat: 0, gBeat: 0, countIn: 0, countTotal: 0,
+    judge: null, pending: null, cue: null, queue: [], qTotal: 0, qDone: 0, reinforce: false,
+    progIdx: 0, key: 0, st: { style: 'swing', voicing: null, bassPrev: null }, sess: null,
+    passStreak: 0, beat: 0, spb: 0.75, activeFrom: 0, pitch: null, gmode: null, sel: null
+  };
+  let chordSeq = 0, lastPulled = null;
+
+  function mkChord(pc, q, beats) {
+    // Triem l’escala en preparar la cua perquè Següent i Actual anunciïn la mateixa.
+    const info = Th.chordInfo(mod(pc, 12), q, S.mode === 'scale' ? pickScale : null);
+    const c = { pc: info.pc, q, beats, info, id: ++chordSeq };
+    if (S.mode === 'perm') c.perm = makePerm(c.info);
+    return c;
+  }
+  function progSeq() {
+    if (S.prog === 'custom') return Th.parseProgression(S.custom).chords;
+    return (Th.PROGS[S.prog] || []).map(([pc, q]) => ({ pc, q }));
+  }
+  function nextKey() {
+    if (S.prog === 'custom') return;
+    if (S.keyMode === 'cycle') P.key = mod(P.key + 5, 12);
+    else if (S.keyMode === 'random') P.key = Math.floor(Math.random() * 12);
+  }
+  function pull() {
+    const B = +S.beats; let c;
+    if (S.source === 'srs') {
+      if (P.queue.length) { const x = P.queue.shift(); c = mkChord(x.pc, x.q, B); c.fromQueue = true; }
+      else { P.reinforce = true; const x = SRS.pickReinforce(S.mode, quals(), roots(), lastPulled, P.line); c = mkChord(x.pc, x.q, B); }
+    } else if (S.source === 'random') {
+      let x, n = 0;
+      do { x = { pc: pickA(roots()), q: pickA(quals()) }; } while (lastPulled && x.pc === lastPulled.pc && x.q === lastPulled.q && n++ < 20);
+      c = mkChord(x.pc, x.q, B);
+    } else if (S.source === 'fourths') {
+      const allowed = roots();
+      let pc = lastPulled ? mod(lastPulled.pc + 5, 12) : pickA(allowed);
+      while (!allowed.includes(pc)) pc = mod(pc + 5, 12);
+      c = mkChord(pc, pickA(quals()), B);
+    } else {
+      const seq = progSeq();
+      if (!seq.length) c = mkChord(0, 'maj7', B);
+      else {
+        if (P.progIdx >= seq.length) { P.progIdx = 0; nextKey(); }
+        const it = seq[P.progIdx++];
+        c = mkChord(S.prog === 'custom' ? it.pc : P.key + it.pc, it.q, B);
+        c.ninth = it.ninth;
+        c.key = P.key;
+      }
+    }
+    lastPulled = c; return c;
+  }
+  function fill() { while (P.line.length < P.si + 3) P.line.push(pull()); }
+
+  function newJudge(ch) {
+    const targets = S.mode === 'scale' ? [] : S.mode === 'perm' ? permutation(ch) : selectedTones(ch.info);
+    const hintVisible = S.hints === 'always';
+    return { ch, mode: S.mode, source: S.source, targets, hit: new Set(), order: 0, outs: 0, lastNote: null, hintVisible, hintAt: hintVisible ? 0 : null, doneAt: null, done: false, skipped: false, tStart: A.now(), events: null, final: false };
+  }
+  function resetTargets() {
+    const { ch, tStart } = P.judge;
+    P.judge = { ...newJudge(ch), tStart };
+  }
+  function buildQueue() {
+    P.queue = SRS.buildQueue(S.mode, quals(), roots(), +S.newPer);
+    P.qTotal = P.queue.length; P.qDone = 0; P.reinforce = !P.queue.length;
+  }
+  function newSession() {
+    P.sess = { start: Date.now(), active: 0, n: 0, pass: 0, fail: 0, assisted: 0, up: 0, down: 0, notesHit: 0, notesTotal: 0, mode: S.mode, source: S.source };
+    resetLine();
+  }
+  function resetLine() {
+    P.progIdx = 0; P.key = +S.progKey; lastPulled = null;
+    P.skipReq = false; P.countIn = 0;
+    if (S.source === 'srs') buildQueue(); else { P.queue = []; P.qTotal = 0; P.qDone = 0; P.reinforce = false; }
+    P.line = []; P.si = 0; P.sBeat = 0; fill();
+    P.judge = newJudge(P.line[0]); P.pending = null; P.passStreak = 0;
+    renderPractice();
+  }
+  // Si canvia la configuració durant la sessió, refem la cua sense alterar l’acord que sona.
+  function refreshUpcoming() {
+    const cur = P.line[0];
+    if (S.source === 'srs') {
+      P.queue = SRS.buildQueue(S.mode, quals(), roots(), +S.newPer).filter(x => !(x.q === cur.q && x.pc === cur.pc));
+      P.qTotal = P.qDone + Number(!!cur.fromQueue) + P.queue.length; P.reinforce = !P.queue.length;
+    } else { P.queue = []; }
+    if (S.source === 'prog') { P.progIdx = 0; P.key = +S.progKey; }
+    const keep = Math.max(1, P.si + 1);
+    P.line.length = Math.min(P.line.length, keep);
+    lastPulled = P.line[P.line.length - 1];
+    if (S.source === 'prog') lastPulled = null;
+    fill();
+    if (P.judge.mode !== S.mode) resetTargets();
+    renderPractice();
+  }
+
+  // ---------------- Escolta i avaluació ----------------
+  function classify(info, pc) {
+    if (info.tones.some(x => x.pc === pc)) return 'ct';
+    if (info.tens.some(x => x.pc === pc) || info.scale.some(x => x.pc === pc)) return 'tn';
+    return 'out';
+  }
+  function spellIn(info, pc) {
+    if (info) {
+      const f = info.tones.find(x => x.pc === pc) || info.tens.find(x => x.pc === pc) || info.scale.find(x => x.pc === pc);
+      if (f) return f.name;
+      return (info.rootAcc === '♯' ? SHARP : FLAT)[pc];
+    }
+    return FLAT[pc];
+  }
+  // El cursor segueix la marimba. La puntuació només depèn de l’ordre dins de l’acord.
+  const activeStep = (events, time) => events.findIndex(e => e.start <= time && time < e.end);
+  function onNote(concMidi, src, age) {
+    if (src === 'mic' && A.now() < A.previewUntil) return;
+    const w = concMidi + tr(), pc = mod(w, 12);
+    // El rellotge de Web Audio s’avança al so que arriba a l’intèrpret.
+    A.pump();
+    const tOn = A.now() - (timed() ? A.outLat() : 0) - (age || 0);
+    let J = P.judge;
+    if (P.pending && tOn < P.pending.boundary) J = P.pending.judge;
+    const info = J ? J.ch.info : null;
+    const cls = info ? (J.targets.some(x => x.pc === pc) ? 'ct' : classify(info, pc)) : 'ct';
+    const live = P.playing && !P.paused && J && J.mode !== 'scale' && !J.skipped && !J.final &&
+      (!timed() || tOn >= J.tStart);
+    const entry = { name: spellIn(info, pc), cls, pc };
+    if (live) {
+      const prev = J.lastNote;
+      if (cls === 'ct' && prev && prev.cls === 'out' && (mod(pc - prev.pc, 12) === 1 || mod(prev.pc - pc, 12) === 1)) J.outs--;
+      J.lastNote = entry;
+      if (cls === 'out') J.outs++;
+      const expected = J.mode === 'perm' ? J.targets[J.order] : J.targets.find(x => x.pc === pc);
+      if (expected?.pc === pc && !J.hit.has(expected.label)) {
+        J.hit.add(expected.label);
+        if (J.mode === 'perm') J.order++;
+        if (J === P.judge) { renderTargets(); renderHints(); }
+      }
+      if (!J.done && J.hit.size >= J.targets.length) { J.done = true; J.doneAt = performance.now(); onComplete(J); }
+    }
+    if (src !== 'mic' && !Pi.on) $('#heard').textContent = entry.name;
+  }
+  function onComplete(J) {
+    if (J !== P.judge) return;
+    if (!timed() && P.playing && !P.paused) setTimeout(() => { if (P.judge === J && P.playing && !P.paused && !timed()) advanceComplete(); }, 650);
+  }
+  function finalize(J) {
+    if (!J || J.final) return;
+    J.final = true;
+    if (J.skipped || J.mode === 'scale' || !P.sess) return;
+    const ch = J.ch, n = J.targets.length, score = n ? J.hit.size / n : 0;
+    const pass = score >= S.thr - 1e-9 && !(S.outFail && J.outs > 0);
+    const assisted = pass && J.hintAt !== null && (J.doneAt === null || J.hintAt <= J.doneAt);
+    const degs = {}; for (const x of J.targets) degs[x.label] = [J.hit.has(x.label) ? 1 : 0, 1];
+    let res = null;
+    if (J.source === 'srs' || S.recordAll) res = SRS.review(J.mode, ch.q, ch.pc, { score, pass, assisted, degs }, { soft: S.soft });
+    if (J.source === 'srs' && S.source === 'srs' && J.mode === S.mode) {
+      if (ch.fromQueue) P.qDone++;
+      if (!pass) { P.queue.splice(Math.min(1, P.queue.length), 0, { q: ch.q, pc: ch.pc }); P.qTotal++; }
+    }
+    const s = P.sess; s.n++; s.notesHit += J.hit.size; s.notesTotal += n;
+    if (pass && !assisted) s.pass++; else if (pass) s.assisted++; else s.fail++;
+    if (res) { if (res.to > res.from) s.up++; if (res.to < res.from) s.down++; }
+    if (pass && !assisted) {
+      P.passStreak++;
+      if (S.ramp && timed() && P.passStreak % S.rampN === 0 && S.bpm < 240) { setBpm(S.bpm + S.rampS); toast(t('ramp.up', { bpm: S.bpm })); }
+    } else P.passStreak = 0;
+    if (!$('#v-progreso').hidden) renderProgress();
+  }
+
+  // ---------------- Controls de reproducció ----------------
+  function onBeat(t0, spb) {
+    if (P.countIn > 0) {
+      const k = P.countTotal - P.countIn + 1;
+      if (S.click !== 'off') A.click(t0, k === 1, 1);
+      A.at(t0, () => showCount(k));
+      P.countIn--;
+      return;
+    }
+    if (P.skipReq) {
+      P.skipReq = false;
+      if (P.si === 0 && P.sBeat > 0) {
+        A.cut(t0);
+        P.sBeat = 0; P.si = 1;
+      }
+    }
+    fill();
+    const ch = P.line[P.si], b = P.sBeat;
+    if (b === 0) {
+      const nx = P.line[P.si + 1];
+      P.st.style = S.style;
+      A.scheduleChord(P.st, ch.info, mod(ch.pc - tr(), 12), nx ? mod(nx.pc - tr(), 12) : null, ch.beats, t0, spb);
+      const events = playPermutation(ch, t0, spb, ch.beats);
+      P.cue = events ? { ch, events } : null;
+      A.at(t0, at => uiChordStart(ch, at, 60 / S.bpm));
+    }
+    A.scheduleDrums(P.st.style, t0, spb, P.gBeat % 8);
+    if (S.click === 'always' || (P.st.style === 'click' && S.click !== 'off')) A.click(t0, b === 0, 1);
+    A.at(t0, () => uiBeat(ch, b));
+    P.sBeat++; P.gBeat++;
+    if (P.sBeat >= ch.beats) {
+      P.sBeat = 0;
+      P.si++;
+    }
+  }
+  function uiChordStart(ch, t0, spb) {
+    hideCount();
+    const cue = P.cue?.ch === ch ? P.cue : null;
+    P.cue = null;
+    if (!P.line.includes(ch)) P.line.unshift(ch);
+    while (P.line.length && P.line[0] !== ch) {
+      P.line.shift(); P.si = Math.max(0, P.si - 1);
+      const J = P.judge;
+      if (J && J.mode !== 'scale' && !J.final) {
+        P.pending = { judge: J, boundary: t0 };
+        // El detector necessita uns mil·lisegons per confirmar l’última nota.
+        setTimeout(() => {
+          if (P.pending?.judge === J) { finalize(J); P.pending = null; }
+        }, Math.min(S.hold + 60, ch.beats * spb * 1000 - 40));
+      }
+    }
+    // Durant el compàs d’entrada ja es pot canviar l’ajuda del primer acord.
+    if (P.judge.ch !== ch) P.judge = newJudge(ch);
+    P.judge.tStart = t0;
+    P.judge.events = cue?.events ?? null;
+    P.beat = 0; P.spb = spb;
+    renderStageChord();
+  }
+  function uiBeat(ch, b) {
+    if (!P.judge || P.judge.ch !== ch) return;
+    P.beat = b; renderBeats();
+  }
+  function startTempo(resume = false) {
+    P.countTotal = P.countIn = !resume && S.countIn ? 4 : 0;
+    P.si = 0; P.sBeat = 0; P.gBeat = 0; P.skipReq = false;
+    const ch = P.line[0];
+    ch.beats = S.beats;
+    if (!resume) P.judge = newJudge(ch);
+    P.judge.tStart = Infinity;
+    renderStageChord();
+    if (!P.countIn) hideCount();
+    A.start(S.bpm, onBeat, 0.15);
+  }
+  function playPermutation(ch, t0, spb, beats) {
+    if (S.mode !== 'perm' || !S.permVoice) return null;
+    const seq = permutation(ch);
+    const events = A.permutationTiming(seq.length, S.permRhythm, S.style, t0, spb, beats);
+    A.schedulePermutation(mod(ch.pc - tr(), 12), intervals(seq), events);
+    return events;
+  }
+  function droneFor(ch) {
+    if (S.style === 'click') A.cut();
+    else A.drone(ch.info, mod(ch.pc - tr(), 12), P.st);
+    P.judge.events = playPermutation(ch, A.now() + 0.03, 60 / S.bpm, Infinity);
+  }
+  function startComplete() {
+    P.countIn = 0; P.si = 0; P.judge = newJudge(P.line[0]);
+    droneFor(P.line[0]); renderStageChord();
+  }
+  function nextAttempt() {
+    finalize(P.judge);
+    P.line.shift(); P.si = 0; fill();
+    P.judge = newJudge(P.line[0]);
+  }
+  function advanceComplete() {
+    nextAttempt();
+    droneFor(P.line[0]); renderStageChord();
+  }
+  async function play() {
+    if (needsRoot() || P.starting || $('#b-calib').disabled) return;
+    P.starting = true;
+    try { await A.ensure(); } catch { toast(t('audio.failed')); return; }
+    finally { P.starting = false; }
+    if (needsRoot()) return;
+    A.applyVolumes(S.vol);
+    if (!P.playing) { if (!P.sess || P.sess.n) newSession(); P.sess.start = Date.now(); P.sess.active = 0; }
+    P.playing = true; P.paused = false; P.activeFrom = Date.now();
+    if (timed()) startTempo(); else startComplete();
+    renderTransport(); renderCta();
+  }
+  function pause() {
+    if (!P.playing || P.paused) return;
+    P.paused = true; P.cue = null; A.stop(); A.cut();
+    P.sess.active += Date.now() - P.activeFrom;
+    P.si = 0; P.sBeat = 0; hideCount();
+    renderTransport(); renderCta(); renderBeats(); renderCursor();
+  }
+  function togglePlay() {
+    if (!P.playing || P.paused) {
+      if ($('#v-practicar').hidden) location.hash = '#practicar';
+      return play();
+    }
+    pause();
+  }
+  function stop() {
+    if (!P.playing) return;
+    A.pump();
+    if (!P.paused) P.sess.active += Date.now() - P.activeFrom;
+    A.stop(); A.cut(); P.cue = null; hideCount();
+    if (P.pending) { finalize(P.pending.judge); P.pending = null; }
+    // Aturar la sessió conserva les notes tocades, sense penalitzar un acord encara buit.
+    if (P.judge?.lastNote) finalize(P.judge);
+    P.playing = false; P.paused = false;
+    const s = P.sess; s.secs = Math.round(s.active / 1000);
+    if (s.n > 0) {
+      SRS.addSession({ start: s.start, secs: s.secs, n: s.n, notesHit: s.notesHit, notesTotal: s.notesTotal, pass: s.pass, fail: s.fail, assisted: s.assisted, up: s.up, down: s.down, mode: s.mode, source: s.source });
+    }
+    newSession(); renderStreak();
+    if (!$('#v-progreso').hidden) renderProgress();
+  }
+  function skip() {
+    if (needsRoot() || !P.judge) return;
+    if (P.judge.skipped) return;
+    if (P.judge.ch.fromQueue) P.qTotal--;
+    if (!P.playing || P.paused || (P.judge.tStart === Infinity && !P.sBeat && !P.si)) {
+      const waiting = P.judge.tStart === Infinity;
+      P.line.shift(); fill(); P.judge = newJudge(P.line[0]);
+      if (waiting) P.judge.tStart = Infinity;
+      renderStageChord(); return;
+    }
+    P.judge.skipped = true;
+    if (!timed()) advanceComplete();
+    else P.skipReq = true;
+  }
+  function setHintVisible(show) {
+    if (!P.judge) return;
+    // Amagar l’ajuda no esborra el fet que ja s’ha consultat durant l’intent.
+    P.judge.hintVisible = show;
+    if (show && P.judge.hintAt === null) P.judge.hintAt = performance.now();
+    renderHints();
+  }
+  function toggleHint() {
+    set('hints', P.judge.hintVisible ? 'never' : 'always');
+  }
+  async function listen() {
+    if (needsRoot() || !P.judge) return;
+    // Escoltar el model compta com a ajuda, però no canvia la preferència visual.
+    if (P.playing && !P.paused) P.judge.hintAt ??= performance.now();
+    const ch = P.line[0];
+    const ninth = includesNinth(ch) ? degTone(ch.info, 9) : null;
+    try { await A.preview(ch.info, mod(ch.pc - tr(), 12), ninth); }
+    catch { toast(t('audio.failed')); }
+  }
+  function renderTempo() {
+    $('#bpm').textContent = S.bpm;
+    $('#bpm-slider').value = S.bpm;
+    $('#bpm-slider').setAttribute('aria-valuetext', S.bpm + ' bpm');
+  }
+  function setBpm(v) {
+    const previous = S.bpm;
+    S.bpm = Math.max(30, Math.min(260, Math.round(v)));
+    if (P.playing && !P.paused && previous !== S.bpm) {
+      A.retime(previous, S.bpm, [P.judge.events, P.cue?.events]);
+      P.spb = 60 / S.bpm;
+    }
+    renderTempo(); saveS();
+  }
+
+  // ---------------- Micròfon ----------------
+  Pi.onOnset = onNote;
+  Pi.onPitch = p => { P.pitch = p; };
+  // Aquest estat només pertany a la pestanya oberta. Recarregar no activa el micròfon.
+  let openingMic = false, micWanted = false, micBeforeScale = false;
+  function micError(key) {
+    const message = t(key);
+    if ($('#dlg-welcome').open) {
+      $('#w-error').hidden = false; $('#w-error').textContent = message;
+    } else toast(message, 5000);
+  }
+  Pi.onEnded = () => { renderMic(); micError('mic.failed'); };
+  async function micToggle() {
+    if (openingMic) return;
+    const wasOn = Pi.on;
+    await setMic(!wasOn);
+    if (S.mode === 'scale' && Pi.on !== wasOn) toast(t(Pi.on ? 'mic.statOn' : 'mic.statOff'));
+  }
+  async function setMic(enabled) {
+    micWanted = enabled;
+    $('#w-error').hidden = true;
+    if (!enabled) { Pi.stop(); renderMic(); return; }
+    if (Pi.on || openingMic) return;
+    openingMic = true;
+    renderMic();
+    $('#b-mic').classList.add('wait');
+    try {
+      const ctx = await A.ensure();
+      if (!micWanted) return;
+      Object.assign(Pi, { sens: S.sens, holdMs: S.hold, aec: S.aec, floor: S.floor });
+      const ok = await Pi.start(ctx, S.dev);
+      // El permís del navegador pot arribar quan ja hem canviat de mode.
+      if (!micWanted) { Pi.stop(); return; }
+      if (!ok) micError(Pi.error === 'denied' ? 'mic.denied' : Pi.error === 'unsupported' ? 'mic.unsupported' : 'mic.failed');
+    } catch { if (micWanted) micError('audio.failed'); }
+    finally {
+      openingMic = false;
+      $('#b-mic').classList.remove('wait');
+      renderMic(); fillDevices();
+    }
+  }
+  async function fillDevices() {
+    const sel = $('#s-dev'); const devs = await Pi.devices();
+    sel.innerHTML = `<option value="">${esc(t('s.devdef'))}</option>` + devs.map(d => `<option value="${esc(d.deviceId)}">${esc(d.label || t('s.device'))}</option>`).join('');
+    sel.value = devs.some(d => d.deviceId === S.dev) ? S.dev : '';
+  }
+  async function calibrate(withBand) {
+    if (!Pi.on) { await micToggle(); if (!Pi.on) return; }
+    if (P.playing && !P.paused) pause();
+    const out = $('#calib-res');
+    $('#defaults-all').disabled = $('#defaults-mic').disabled = true;
+    $('#b-calib').disabled = $('#b-calib2').disabled = true;
+    out.textContent = t(withBand ? 's.calibband' : 's.calibquiet');
+    if (withBand) {
+      const ctx = A.ctx();
+      const style = !timed() && S.style !== 'click' ? 'pad' : S.style;
+      const st = { style, voicing: null, bassPrev: null };
+      const ch = P.line[0], spb = 60 / S.bpm, t0 = ctx.currentTime + 0.1;
+      const beats = Math.ceil(2 / spb);
+      A.scheduleChord(st, ch.info, mod(ch.pc - tr(), 12), null, beats, t0, spb);
+      for (let b = 0; b < beats; b++) {
+        A.scheduleDrums(style, t0 + b * spb, spb, b);
+        if (timed() && (S.click === 'always' || (style === 'click' && S.click !== 'off'))) {
+          A.click(t0 + b * spb, b === 0, 1);
+        }
+      }
+      playPermutation(ch, t0, spb, beats);
+      A.previewUntil = t0 + 2;
+    }
+    const f = await Pi.calibrate(2000);
+    $('#defaults-all').disabled = $('#defaults-mic').disabled = false;
+    $('#b-calib').disabled = $('#b-calib2').disabled = false;
+    if (withBand && (!P.playing || P.paused)) A.cut();
+    if (f == null) out.textContent = t('s.calibhelp');
+    if (f != null) { S.floor = f; saveS(); out.textContent = t('s.calibok', { v: (Pi.gate() * 1000).toFixed(1) }); }
+  }
+
+  // ---------------- Vista de pràctica ----------------
+  function renderPractice() { renderStageChord(); renderTransport(); renderCta(); renderMic(); }
+  function renderStageChord() {
+    const empty = needsRoot();
+    $('#stage').dataset.mode = S.mode;
+    $('#listening').hidden = S.mode === 'scale';
+    $('#no-roots').hidden = !empty;
+    // L’avís se superposa a l’acord per conservar l’alçada i el desplaçament de la pàgina.
+    $('#stage').classList.toggle('empty', empty);
+    for (const id of ['b-play', 'cta-play', 'b-skip', 'b-listen']) $('#' + id).disabled = empty;
+    $('#stage-source').textContent = S.source === 'prog'
+      ? (S.prog === 'custom' ? t('p.custom') : progName(S.prog))
+      : t('src.' + S.source);
+    renderChord(); renderNext(); renderCardInfo(); renderBeats(); renderTargets(); renderHints();
+  }
+
+  function renderChord() {
+    const ch = P.line[0]; if (!ch) return;
+    const ninth = includesNinth(ch);
+    $('#chord').innerHTML = symHTML(ch.pc, ch.q, ninth);
+    $('#chord').classList.toggle('long', symText(ch.pc, ch.q, ninth).length >= 6);
+  }
+  function chordRow(ch, judge) {
+    const title = t(judge ? 'st.current' : 'st.next');
+    const heading = `<div class="perm-chord"><small>${esc(title)}</small><b>${symHTML(ch.pc, ch.q, includesNinth(ch))}</b></div>`;
+    if (S.mode === 'scale') return heading + `<div class="scale-name">${esc(t('sc.' + ch.info.scaleId))}</div>`;
+    const notes = S.mode === 'arp';
+    const seq = judge?.targets ?? (notes ? selectedTones(ch.info) : permutation(ch));
+    const degrees = seq.map(x => {
+      const hit = judge?.hit.has(x.label);
+      return `<span${hit ? ' class="hit"' : ''}>${esc(x.label)}</span>`;
+    }).join('');
+    return heading + `<div class="perm-degrees" style="--cells:${seq.length}">${degrees}</div>`;
+  }
+  function renderCursor() {
+    const J = P.judge, el = $('#targets');
+    const events = P.playing && !P.paused && J?.mode === 'perm' && J.events;
+    const now = A.now() - A.outLat();
+    const i = events ? activeStep(events, now) : -1;
+    if (i < 0) {
+      if (el.dataset.step !== undefined) delete el.dataset.step;
+      return;
+    }
+    const { start, end } = events[i];
+    if (el.dataset.step !== String(i)) {
+      el.dataset.step = String(i);
+      el.style.setProperty('--step', i);
+    }
+    el.style.setProperty('--cursor', i + (now - start) / (end - start));
+  }
+  function renderNext() {
+    const next = P.line[1], row = $('#next-perm');
+    row.hidden = !next;
+    row.innerHTML = next ? chordRow(next) : '';
+  }
+  function boxPips(box) { let s = '<span class="pips">'; for (let i = 1; i <= 5; i++) s += `<i class="${i <= box ? 'on' : ''}"></i>`; return s + '</span>'; }
+  function renderCardInfo() {
+    const ch = P.line[0]; if (!ch) return;
+    if (S.mode === 'scale') {
+      $('#cardinfo').textContent = ch.key != null && S.prog !== 'custom' ? t('card.key', { k: keyName(ch.key) }) : '';
+      return;
+    }
+    const c = SRS.get(S.mode, ch.q, ch.pc);
+    let h;
+    if (!c || !c.n) h = `<span class="tag new">${esc(t('card.new'))}</span>`;
+    else {
+      const acc = c.scores.length ? Math.round(c.scores.reduce((a, b) => a + b, 0) / c.scores.length) : 0;
+      h = `${boxPips(c.box)}<span>${esc(t('card.box', { b: c.box }))}</span><span class="sep">·</span><span>${esc(t('card.acc', { p: acc, n: c.n }))}</span>`;
+    }
+    if (S.source === 'srs' && P.reinforce && !ch.fromQueue) h += `<span class="tag">${esc(t('card.reinf'))}</span>`;
+    if (S.source === 'prog' && ch.key != null && S.prog !== 'custom') h += `<span class="tag">${esc(t('card.key', { k: keyName(ch.key) }))}</span>`;
+    $('#cardinfo').innerHTML = h;
+  }
+  function renderBeats() {
+    const ch = P.line[0]; const el = $('#beats');
+    if (!ch || !timed()) { el.innerHTML = ''; return; }
+    const live = P.playing && !P.paused && P.judge.tStart !== Infinity;
+    let s = '';
+    for (let i = 0; i < ch.beats; i++) s += `<i class="${live && i < P.beat ? 'past' : ''}${live && i === P.beat ? ' now' : ''}"></i>`;
+    el.innerHTML = s;
+  }
+  function renderTargets() {
+    const J = P.judge; if (!J) return;
+    $('#score').hidden = J.mode !== 'arp';
+    $('#score').textContent = J.mode !== 'arp' ? '' : J.hit.size + '/' + J.targets.length + ' · ' + Math.round(100 * J.hit.size / J.targets.length) + ' %';
+    $('#targets').innerHTML = chordRow(J.ch, J);
+    renderCursor();
+  }
+  function renderHints() {
+    const J = P.judge; if (!J) return;
+    const show = J.hintVisible;
+    $('#hint-action').textContent = t(show ? 'h.hide' : 'h.reveal');
+    $('#b-reveal').setAttribute('aria-expanded', String(show));
+    const info = J.ch.info;
+    const ninth = includesNinth(J.ch);
+    const explicit = ninth ? [degTone(info, 9)] : [];
+    const tones = uniqTones(info.tones.concat(J.targets, explicit)).sort((a, b) => a.deg - b.deg);
+    const scaleMode = J.mode === 'scale';
+    const tset = scaleMode ? new Set(tones.map(n => n.pc)) : new Set(J.targets.map(n => n.label));
+    $('#staff').innerHTML = N.staff(scaleMode ? info.scale : tones, {
+      clef: S.clef, show, scaleMode, hit: J.hit, targets: tset,
+      aria: symText(J.ch.pc, J.ch.q, ninth) + (scaleMode ? ' · ' + t('sc.' + info.scaleId) : '')
+    });
+    $('#hints').classList.toggle('shown', show);
+    const alternatives = !scaleMode && ninth && info.alternatives.length
+      ? `<small>${info.alternatives.map(id => esc(t('sc.' + id))).join(' · ')}</small>` : '';
+    $('#scale').innerHTML = show
+      ? `<b>${esc(t('sc.' + info.scaleId))}</b> ${info.scale.map(x => `<span class="${tones.some(y => y.pc === x.pc) ? 'ct' : ''}">${esc(x.name)}</span>`).join(' ')}${alternatives}`
+      : esc(t('h.hidden'));
+  }
+  function rel(ms) {
+    if (ms <= 60e3) return t('rel.now');
+    const h = ms / 36e5, d = ms / 864e5;
+    if (h < 1) return t('rel.min', { n: Math.round(ms / 6e4) });
+    if (h < 20) return t('rel.h', { n: Math.round(h) });
+    if (d < 1.5) return t('rel.tomorrow');
+    if (d < 7) return t('rel.d', { n: Math.round(d) });
+    return t('rel.w', { n: Math.round(d / 7) });
+  }
+  function ago(ms) {
+    const h = ms / 36e5, d = ms / 864e5;
+    if (ms < 60e3) return t('ago.now');
+    if (h < 1) return t('ago.min', { n: Math.round(ms / 6e4) });
+    if (d < 1) return t('ago.h', { n: Math.round(h) });
+    if (d < 7) return t('ago.d', { n: Math.round(d) });
+    return t('ago.w', { n: Math.round(d / 7) });
+  }
+  // A Progrés, la cua en curs només correspon al mode de pràctica seleccionat.
+  function renderReview(mode) {
+    const title = $('#srs-title'), sub = $('#srs-sub'), fill = $('#srs-fill');
+    const counts = SRS.counts(mode, quals(), S.roots);
+    const live = mode === S.mode && S.source === 'srs' && S.roots.length > 0;
+    const fresh = live
+      ? P.queue.concat(P.line.filter(ch => ch.fromQueue)).filter(ch => !SRS.get(mode, ch.q, ch.pc)?.n).length
+      : Math.min(counts.unseen, S.newPer);
+    const total = live ? P.qTotal : counts.due + fresh;
+    const done = live ? P.qDone : 0;
+    title.textContent = t(total && done >= total ? 'srs.done' : 'srs.today');
+    if (!S.roots.length) sub.textContent = t('p.min1r');
+    else if (!total) sub.textContent = counts.next < Infinity ? t('srs.nextdue', { w: rel(counts.next - Date.now()) }) : t('srs.nothing');
+    else sub.textContent = t('srs.left', { d: done, n: total }) + (fresh ? ' · ' + t('srs.new', { n: fresh }) : '');
+    fill.style.width = (total ? Math.round(done / total * 100) : S.roots.length ? 100 : 0) + '%';
+  }
+  const progName = id => id === 'custom' ? t('prog.custom') : t('prog.' + id);
+  function renderTransport() {
+    const playing = P.playing && !P.paused;
+    $('#b-play').innerHTML = `<svg><use href="#i-${playing ? 'pause' : 'play'}"/></svg>`;
+    $('#b-play').setAttribute('aria-label', t(playing ? 'tr.pause' : 'tr.play'));
+    $('#b-stop').disabled = !P.playing;
+    renderTempo();
+    document.body.classList.toggle('playing', playing);
+  }
+  function renderCta() {
+    const el = $('#cta');
+    el.hidden = P.playing;
+    $('#cta-sub').textContent = t(!timed() ? 'cta.subc' : S.countIn ? 'cta.sub' : 'cta.sub0');
+  }
+  function renderMic() {
+    const b = $('#b-mic');
+    b.classList.toggle('on', Pi.on);
+    b.setAttribute('aria-label', t('s.device'));
+    b.setAttribute('aria-pressed', String(Pi.on));
+    if (!Pi.on) {
+      $('#heard').textContent = '—'; lastHeard = '';
+      $('#heard-c').textContent = ''; $('#needle').className = 'idle';
+    }
+    if (!Pi.on) $('#lvl').style.width = '0%';
+    b.title = t(Pi.on ? 'mic.off' : 'mic.on');
+    const welcomeMic = $('#w-mic');
+    welcomeMic.textContent = b.title;
+    welcomeMic.disabled = openingMic;
+    welcomeMic.setAttribute('aria-pressed', String(Pi.on));
+    const midi = Pi.midiOn ? Pi.midiNames.join(', ') || t('s.midinone')
+      : Pi.midiError ? t(Pi.midiError === 'denied' ? 's.mididenied' : 's.midino') : '';
+    $('#midi-res').textContent = midi;
+    $('#w-midi-res').textContent = midi;
+    $('#w-midi-res').hidden = !midi;
+    $('#micnote').hidden = S.mode === 'scale' || Pi.on || (openingMic && micWanted) || Pi.midiNames.length > 0;
+    $('#ear').classList.toggle('off', !Pi.on);
+    const ms = $('#micstat');
+    if (ms) ms.innerHTML = `<span class="dot ${Pi.on ? 'on' : ''}"></span>${esc(Pi.on ? t('mic.statOn') : t('mic.statOff'))}` + (Pi.midiOn ? ` · MIDI: ${esc(midi)}` : '');
+  }
+  function showCount(k) { const el = $('#count'); el.textContent = k; el.classList.add('show'); }
+  function hideCount() { $('#count').classList.remove('show'); }
+  let toastT = 0;
+  function toast(msg, ms) { const el = $('#toast'); el.textContent = msg; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), ms || 2800); }
+  function renderStreak() { $('#streak-n').textContent = SRS.streak(); }
+
+  // El nivell del micròfon i l’afinador s’actualitzen a cada fotograma.
+  let lastHeard = '';
+  function frame() {
+    A.pump();
+    if (P.playing && !P.paused && P.judge?.mode === 'perm') renderCursor();
+    if (Pi.on) {
+      $('#lvl').style.width = Math.min(100, Pi.level / 0.12 * 100) + '%';
+      const p = P.pitch;
+      const name = p ? spellIn(P.judge ? P.judge.ch.info : null, mod(p.midi + tr(), 12)) : '—';
+      if (name !== lastHeard) { $('#heard').textContent = name; lastHeard = name; }
+      $('#heard-c').textContent = p ? (p.cents > 0 ? '+' : '') + p.cents + '¢' : '';
+      const nd = $('#needle');
+      nd.style.left = p ? (50 + p.cents) + '%' : '50%';
+      nd.className = p ? (Math.abs(p.cents) <= 15 ? 'in' : 'off') : 'idle';
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------------- Controls de la sessió ----------------
+  function seg(el, opts, cur, onPick, rich) {
+    el.innerHTML = opts.map(([v, l, d, disabled]) => `<button type="button" data-v="${esc(v)}" aria-pressed="${String(v) === String(cur)}"${disabled ? ' disabled' : ''}>${rich ? `<b>${esc(l)}</b><small>${esc(d)}</small>` : esc(l)}</button>`).join('');
+    el.onclick = e => { const b = e.target.closest('button'); if (b && !b.disabled) onPick(b.dataset.v); };
+  }
+  function set(k, v) {
+    if (k === 'mode' && !MODES.includes(v)) return;
+    if (k === 'beats' && !BEATS.includes(v)) return;
+    if (k === 'hints' && !['always', 'never'].includes(v)) return;
+    if (S[k] === v) return;
+    if (S.mode === 'scale' && (k === 'advance' || (k === 'source' && v === 'srs'))) return;
+    if (k === 'mode' && (v === 'scale' || S.mode === 'scale')) {
+      // Mantén les preferències dels exercicis puntuats separades de la improvisació.
+      const { playing, paused } = P;
+      if (playing) stop();
+      if (v === 'scale') {
+        micBeforeScale = Pi.on || (openingMic && micWanted);
+        enterScale();
+      } else {
+        S.source = S.scoredSource || S.source;
+        S.advance = S.scoredAdvance;
+        delete S.scoredSource;
+        delete S.scoredAdvance;
+      }
+      S.mode = v; saveS(); newSession(); renderControls();
+      if (playing) {
+        P.playing = true; P.paused = paused || needsRoot();
+        if (!P.paused) {
+          P.activeFrom = Date.now();
+          if (timed()) startTempo(true); else startComplete();
+        }
+        renderTransport(); renderCta();
+      }
+      return setMic(v !== 'scale' && micBeforeScale);
+    }
+    S[k] = v; saveS(); onSetting(k);
+    if (!$('#v-ajustes').hidden) renderSettings();
+  }
+  function onSetting(k) {
+    const liveTempo = timed() && P.playing && !P.paused;
+    const resetVoice = ['mode', 'instr'].includes(k) || (k === 'permVoice' && (!liveTempo || !S.permVoice)) ||
+      (k === 'permDegs' && !liveTempo);
+    if (k === 'mode') {
+      P.cue = null;
+      P.passStreak = 0;
+      if (!P.sess.n) P.sess.mode = S.mode;
+    }
+    if (resetVoice) A.cutPermutation();
+    if (k === 'permDegs') {
+      // No alterem una seqüència que ja ha estat programada pel motor d’àudio.
+      const keep = liveTempo && P.judge.events;
+      for (const c of P.line) {
+        if (c !== P.cue?.ch && !(keep && c === P.judge.ch)) c.perm = null;
+      }
+      if (!keep) resetTargets();
+      renderStageChord(); renderControls();
+    } else if (k === 'permVoice') {
+      if (!S.permVoice && P.judge.mode === 'perm') {
+        P.cue = null;
+        P.judge.events = null;
+      }
+      renderStageChord(); renderControls();
+    } else if (k === 'beats') {
+      // Mantén la posició de la roda, la tonalitat i les permutacions ja visibles.
+      const first = liveTempo ? P.si + Number(P.sBeat > 0) : 0;
+      for (const ch of P.line.slice(first)) ch.beats = S.beats;
+      renderBeats(); renderControls();
+    } else if (['mode', 'source', 'quals', 'roots', 'prog', 'progKey', 'keyMode', 'custom', 'newPer'].includes(k)) {
+      if (needsRoot()) {
+        pause();
+        if (P.pending) { finalize(P.pending.judge); P.pending = null; }
+        renderStageChord();
+      } else if (P.paused && (S.mode === 'scale' || k === 'roots' || k === 'source')) {
+        resetLine();
+      } else if (P.playing) refreshUpcoming();
+      else newSession();
+      renderControls();
+    } else if (k === 'advance') {
+      // Reinicia el so de l’acord sense tancar l’intent ni buidar la cua.
+      if (P.playing && !P.paused) {
+        A.stop(); A.cut(); hideCount();
+        if (P.pending) { finalize(P.pending.judge); P.pending = null; }
+        P.cue = null; P.judge.events = null;
+        P.si = P.sBeat = P.countIn = P.beat = 0;
+        P.skipReq = false;
+        if (P.judge.skipped || P.judge.done) nextAttempt();
+        if (timed()) startTempo(true);
+        else {
+          P.judge.tStart = A.now();
+          droneFor(P.line[0]);
+        }
+      }
+      renderControls(); renderPractice();
+    } else if (k === 'hints') setHintVisible(S.hints === 'always');
+    else if (['instr', 'clef', 'notation'].includes(k)) { renderControls(); renderPractice(); renderSettings(); }
+    else if (k === 'lang') { applyI18n(); fillDevices(); renderControls(); renderPractice(); renderSettings(); if (!$('#v-progreso').hidden) renderProgress(); }
+    else if (k === 'style') { renderControls(); renderSettings(); if (P.playing && !P.paused && !timed()) droneFor(P.line[0]); }
+    if (resetVoice && P.playing && !P.paused && !timed()) {
+      P.judge.events = playPermutation(P.line[0], A.now() + 0.03, 60 / S.bpm, Infinity);
+    }
+  }
+  const FIGURES = [[1, '𝅝'], [2, '𝅗𝅥'], [4, '♩'], [8, '♪'], [16, '𝅘𝅥𝅯']];
+  function renderVoice() {
+    $('#perm-voice').hidden = S.mode !== 'perm';
+    if (S.mode !== 'perm') return;
+    $('#perm-enabled').checked = S.permVoice;
+    $('#perm-rhythm').hidden = !S.permVoice;
+    $('#perm-rhythm').innerHTML = S.permDegs.map((_, i) => {
+      const options = FIGURES.map(([d, glyph]) =>
+        `<option value="${d}"${S.permRhythm[i] === d ? ' selected' : ''}>${glyph} ${esc(t('figure.' + d))}</option>`).join('');
+      return `<label>${esc(t('voice.note', { n: i + 1 }))}<select data-position="${i}">${options}</select></label>`;
+    }).join('');
+  }
+  function renderControls() {
+    renderVoice();
+    seg($('#f-mode'), MODES.map(m => [m, t('mode.' + m), t('modeh.' + m)]), S.mode, v => set('mode', v), true);
+    $('#f-degs').innerHTML = DEGREES.map(d => `<button type="button" data-d="${d}" aria-pressed="${S.permDegs.includes(d)}">${d}</button>`).join('');
+    seg($('#f-source'), SOURCES.map(s => [s, t('src.' + s), null, S.mode === 'scale' && s === 'srs']), S.source, v => set('source', v));
+    $('#source-help').textContent = t('srch.' + S.source);
+    $('#prog-wrap').hidden = S.source !== 'prog';
+    $('#f-prog').innerHTML = Th.PROG_ORDER.concat(['custom']).map(id => `<option value="${id}">${esc(progName(id))}</option>`).join('');
+    $('#f-prog').value = S.prog;
+    $('#f-key').innerHTML = Array.from({ length: 12 }, (_, i) => `<option value="${i}">${esc(keyName(i))}</option>`).join('');
+    $('#f-key').value = S.progKey;
+    $('#f-keymode').innerHTML = ['fixed', 'cycle', 'random'].map(m => `<option value="${m}">${esc(t('km.' + m))}</option>`).join('');
+    $('#f-keymode').value = S.keyMode;
+    $('#custom-wrap').hidden = S.prog !== 'custom';
+    $('#f-key').disabled = $('#f-keymode').disabled = S.prog === 'custom';
+    if (document.activeElement !== $('#f-custom')) $('#f-custom').value = S.custom;
+    const fixed = S.source === 'prog';
+    $('#qual-wrap').classList.toggle('dim', fixed); $('#roots-wrap').classList.toggle('dim', fixed);
+    $('#f-qual').innerHTML = SESSION_QUALS.map(q => `<button type="button" data-q="${q}" aria-pressed="${S.quals.includes(q)}" title="${esc(t('q.' + q))}">${esc(Th.symbol(0, q, S.notation, hasNinth()).suf)}</button>`).join('');
+    $('#f-roots').innerHTML = Array.from({ length: 12 }, (_, i) => `<button type="button" data-r="${i}" aria-pressed="${S.roots.includes(i)}">${esc(keyName(i))}</button>`).join('');
+    $('#degs-wrap').hidden = S.mode === 'scale';
+    $('#advance-help').classList.toggle('tempo-only', S.mode === 'scale');
+    const untimed = !timed();
+    seg($('#f-advance'), ['tempo', 'complete'].map(h => [h, t('adv.' + h), null, S.mode === 'scale' && h === 'complete']), S.advance, v => set('advance', v));
+    $('#s-beats').innerHTML = BEATS.map(b => `<option value="${b}">${b}</option>`).join('');
+    $('#s-beats').value = S.beats;
+    $('#s-beats').disabled = untimed;
+    $('#s-style').innerHTML = STYLES.map(s => `<option value="${s}">${esc(t('style.' + s))}</option>`).join('');
+    $('#s-style').value = S.style;
+  }
+  // Restableix només les preferències del panell, sense modificar les caixes ni l’historial.
+  async function restoreSettings(section) {
+    const keys = section === 'all' ? Object.values(SETTINGS).flat() : SETTINGS[section];
+    const changed = key => keys.includes(key) && S[key] !== DEF[key];
+    const restartMic = Pi.on && (changed('dev') || changed('aec'));
+    const refreshQueue = changed('newPer');
+    const transpose = changed('instr');
+    const changeStyle = changed('style');
+    for (const key of keys) S[key] = key === 'vol' ? { ...DEF.vol } : DEF[key];
+    saveS();
+    if (keys.includes('lang')) applyI18n();
+    if (keys.includes('vol')) A.applyVolumes(S.vol);
+    if (keys.includes('sens')) {
+      Object.assign(Pi, { sens: S.sens, holdMs: S.hold, aec: S.aec, floor: S.floor });
+      $('#calib-res').textContent = t('s.calibhelp');
+      if (restartMic) { Pi.stop(); await micToggle(); }
+    }
+    if (keys.includes('lang') || keys.includes('dev')) await fillDevices();
+    if (refreshQueue && S.source === 'srs') {
+      if (P.playing) refreshUpcoming(); else newSession();
+    }
+    if (transpose) A.cutPermutation();
+    if ((transpose || changeStyle) && P.playing && !P.paused && !timed()) droneFor(P.line[0]);
+    renderSettings(); renderControls(); renderPractice();
+    if (!restartMic || Pi.on) toast(t('s.defaultsDone'));
+  }
+  function renderSettings() {
+    for (const section of Object.keys(SETTINGS)) {
+      const label = t('s.defaultsLabel', { section: t('s.' + section) });
+      const button = $('#defaults-' + section);
+      button.title = label;
+      button.setAttribute('aria-label', label);
+    }
+    $('#s-instr').innerHTML = Object.keys(INSTR).map(k => `<option value="${k}">${esc(t('instr.' + k))}</option>`).join('');
+    $('#s-instr').value = S.instr;
+    seg($('#s-clef'), [['treble', t('clef.treble')], ['bass', t('clef.bass')]], S.clef, v => set('clef', v));
+    seg($('#s-notation'), [['jazz', 'C-7 · CΔ7 · Cø7'], ['letters', 'Cm7 · Cmaj7 · Cm7♭5']], S.notation, v => set('notation', v));
+    seg($('#s-lang'), [['ca', 'Català'], ['es', 'Español'], ['en', 'English']], S.lang, v => set('lang', v));
+    seg($('#s-style2'), STYLES.map(s => [s, t('style.' + s)]), S.style, v => set('style', v));
+    seg($('#s-click'), ['countin', 'always', 'off'].map(c => [c, t('click.' + c)]), S.click, v => set('click', v));
+    seg($('#s-thr'), [['1', t('thr.all')], ['0.75', t('thr.75')]], String(S.thr), v => set('thr', +v));
+    seg($('#s-fail'), [['false', t('fail.hard')], ['true', t('fail.soft')]], String(S.soft), v => set('soft', v === 'true'));
+    $('#mixer').innerHTML = ['master', 'bass', 'keys', 'drums', 'perm', 'click'].map(k => `<label for="mx-${k}"><span>${esc(t('mix.' + k))}</span><input type="range" id="mx-${k}" data-k="${k}" min="0" max="1" step="0.05" value="${S.vol[k]}"></label>`).join('');
+    const rng = [['#s-sens', 'sens', v => Math.round(v * 100) + ' %'], ['#s-hold', 'hold', v => v + ' ms'], ['#s-new', 'newPer', v => v], ['#s-rampn', 'rampN', v => v], ['#s-ramps', 'rampS', v => '+' + v + ' bpm']];
+    for (const [id, k, f] of rng) { $(id).value = S[k]; $(id.replace('#s-', '#o-')).textContent = f(S[k]); }
+    for (const [id, k] of [['#s-aec', 'aec'], ['#s-countin', 'countIn'], ['#s-outfail', 'outFail'], ['#s-recall', 'recordAll'], ['#s-ramp', 'ramp']]) $(id).checked = !!S[k];
+    renderMic();
+  }
+
+  // ---------------- Progrés ----------------
+  function renderProgress() {
+    const gm = P.gmode || (S.mode === 'scale' ? 'arp' : S.mode);
+    renderReview(gm);
+    seg($('#g-mode'), SCORED.map(m => [m, t('mode.' + m)]), gm, v => { P.gmode = v; P.sel = null; renderProgress(); });
+    const all = Array.from({ length: 12 }, (_, i) => i);
+    const c = SRS.counts(gm, quals(), all);
+    const H = SRS.history;
+    const weekAgo = Date.now() - 7 * 864e5;
+    const wk = H.sessions.filter(s => s.start >= weekAgo);
+    const wn = wk.reduce((a, s) => a + s.n, 0), wp = wk.reduce((a, s) => a + s.pass + s.assisted, 0);
+    const mastered = c.boxes[4] + c.boxes[5];
+    const kp = [
+      [SRS.streak(), t('k.streak')], [Math.ceil(SRS.minutesToday()), t('k.today')],
+      [`${mastered}<small>/${c.total}</small>`, t('k.mastered')], [c.due, t('k.due')], [wn ? Math.round(wp / wn * 100) + '<small>%</small>' : '—', t('k.acc7')]
+    ];
+    $('#kpis').innerHTML = kp.map(([v, l]) => `<div class="kpi"><b>${v}</b><span>${esc(l)}</span></div>`).join('');
+    const ivl = ['', t('ivl.1'), t('ivl.2'), t('ivl.3'), t('ivl.4'), t('ivl.5')];
+    const mx = Math.max(1, c.unseen, ...c.boxes.slice(1));
+    $('#leitner').innerHTML = `<div class="lb u"><i style="height:${c.unseen / mx * 100}%"></i><b>${c.unseen}</b><span>${esc(t('g.unseen'))}</span></div>` +
+      [1, 2, 3, 4, 5].map(b => `<div class="lb b${b}"><i style="height:${c.boxes[b] / mx * 100}%"></i><b>${c.boxes[b]}</b><span>${esc(t('card.box', { b }))}<br><small>${esc(ivl[b])}</small></span></div>`).join('');
+    // Ordenem els graus pel percentatge d’encerts, de menor a major.
+    const ds = Object.entries(SRS.degreeStats(gm)).map(([d, [h, n]]) => ({ d, r: n ? h / n : 0, n })).filter(x => x.n >= 1).sort((a, b) => a.r - b.r);
+    $('#degs').innerHTML = ds.length ? ds.map(x => `<div class="dg"><b>${esc(x.d)}</b><div class="bar"><i style="width:${Math.round(x.r * 100)}%"></i></div><span>${Math.round(x.r * 100)} %</span></div>`).join('') : `<p class="help">${esc(t('g.nodata'))}</p>`;
+    $('#deg-insight').textContent = ds.length && ds[0].r < 0.95 ? t('g.weak', { d: ds[0].d, p: Math.round(ds[0].r * 100) }) : ds.length ? t('g.strong') : '';
+    // Mapa d’acords per tipus i fonamental.
+    const now = Date.now();
+    let m = `<div class="mr hd"><span></span>${Th.FOURTHS.map(pc => `<span>${esc(keyName(pc))}</span>`).join('')}</div>`;
+    for (const q of Th.QUALITY_ORDER) {
+      m += `<div class="mr${S.quals.includes(q) ? '' : ' off'}"><span class="qn">${esc(Th.symbol(0, q, S.notation, hasNinth()).suf)}</span>`;
+      for (const pc of Th.FOURTHS) {
+        const k = SRS.get(gm, q, pc);
+        const cls = k && k.n ? 'b' + k.box : 'u';
+        const due = k && k.n && k.due <= now ? ' due' : '';
+        const sel = P.sel && P.sel.q === q && P.sel.pc === pc ? ' sel' : '';
+        m += `<button type="button" class="cell ${cls}${due}${sel}" data-q="${q}" data-pc="${pc}" aria-label="${esc(symText(pc, q))}"></button>`;
+      }
+      m += '</div>';
+    }
+    $('#map').innerHTML = m;
+    renderDetail(gm);
+    // Historial de sessions.
+    const ss = H.sessions.slice(-12).reverse();
+    $('#sessions').innerHTML = ss.length ? ss.map(s => {
+      // Les sessions anteriors només conserven el nombre d’acords superats.
+      const p = s.notesTotal ? Math.round(100 * s.notesHit / s.notesTotal)
+        : s.n ? Math.round(100 * (s.pass + s.assisted) / s.n) : 0;
+      const metric = t(s.notesTotal ? 'sum.notes' : 'sum.acc');
+      const d = new Date(s.start);
+      return `<div class="ses"><span class="sd">${esc(d.toLocaleDateString(S.lang, { day: 'numeric', month: 'short' }))} <small>${esc(d.toLocaleTimeString(S.lang, { hour: '2-digit', minute: '2-digit' }))}</small></span><span class="sm">${esc(t('mode.' + s.mode))}</span><span class="sn">${esc(t('g.chords', { n: s.n }))} · ${Math.max(1, Math.round(s.secs / 60))} min</span><div class="bar"><i style="width:${p}%"></i></div><span class="sp">${p} %<small>${esc(metric)}</small></span><span class="su">↑${s.up} ↓${s.down}</span></div>`;
+    }).join('') : `<p class="help">${esc(t('g.nosess'))}</p>`;
+  }
+  function renderDetail(gm) {
+    const el = $('#detail');
+    if (!P.sel) { el.innerHTML = ''; return; }
+    const { q, pc } = P.sel, k = SRS.get(gm, q, pc);
+    const info = Th.chordInfo(pc, q);
+    const notes = hasNinth() || q.endsWith('b9') ? info.tones.concat(degTone(info, 9)) : info.tones;
+    let h = `<div class="dt-h"><b class="dsym">${symHTML(pc, q)}</b><span>${notes.map(x => esc(x.name)).join(' · ')}</span></div>`;
+    if (!k || !k.n) h += `<p class="help">${esc(t('d.unseen'))}</p>`;
+    else {
+      const acc = Math.round(k.scores.reduce((a, b) => a + b, 0) / k.scores.length);
+      h += `<div class="dt-k"><span>${boxPips(k.box)} ${esc(t('card.box', { b: k.box }))}</span><span>${esc(t('d.att', { n: k.n, p: acc }))}</span><span>${esc(t('d.last', { w: ago(Date.now() - k.last) }))}</span><span>${esc(k.due <= Date.now() ? t('d.duenow') : t('d.due', { w: rel(k.due - Date.now()) }))}</span></div>`;
+      h += `<div class="dt-deg">${Object.entries(k.deg).map(([d, [hh, n]]) => `<div class="dg"><b>${esc(d)}</b><div class="bar"><i style="width:${Math.round(hh / n * 100)}%"></i></div><span>${hh}/${n}</span></div>`).join('')}</div>`;
+      h += `<div class="spark">${k.scores.map(s => `<i style="height:${Math.max(6, s)}%" class="${s >= 100 ? 'ok' : ''}"></i>`).join('')}</div>`;
+    }
+    h += `<button class="btn primary" id="d-practice">${esc(t('d.practice'))}</button>`;
+    el.innerHTML = h;
+    $('#d-practice').onclick = () => {
+      if (S.mode !== gm) set('mode', gm);
+      const c = mkChord(pc, q, S.beats);
+      if (P.playing) P.line.splice(Math.max(1, P.si + 1), 0, c);
+      else { P.line.unshift(c); P.judge = newJudge(c); }
+      location.hash = '#practicar'; renderStageChord(); toast(t('d.added', { c: symText(pc, q) }));
+    };
+  }
+
+  function confirmBox(title, body) {
+    return new Promise(res => {
+      const d = $('#dlg-confirm'); $('#cf-title').textContent = title; $('#cf-body').textContent = body;
+      d.returnValue = ''; d.showModal();
+      d.addEventListener('close', () => res(d.returnValue === 'yes'), { once: true });
+    });
+  }
+
+  // ---------------- Navegació ----------------
+  function route() {
+    const v = (location.hash || '#practicar').slice(1);
+    // Conserva els enllaços antics.
+    const name = ['progres', 'progreso'].includes(v) ? 'progreso'
+      : ['configuracio', 'ajustos', 'ajustes'].includes(v) ? 'ajustes' : 'practicar';
+    for (const s of $$('.view')) s.hidden = s.id !== 'v-' + name;
+    for (const a of $$('.tabs a')) a.setAttribute('aria-current', a.dataset.v === name ? 'page' : 'false');
+    document.body.dataset.view = name;
+    if (name === 'progreso') renderProgress();
+    if (name === 'ajustes') { renderSettings(); fillDevices(); }
+  }
+
+  // ---------------- Esdeveniments ----------------
+  $('#b-about').onclick = () => {
+    if (P.playing && !P.paused) pause();
+    $('#dlg-about').showModal();
+  };
+  for (const section of [...Object.keys(SETTINGS), 'all']) {
+    $('#defaults-' + section).onclick = () => restoreSettings(section);
+  }
+  $('#b-play').onclick = togglePlay;
+  $('#cta-play').onclick = togglePlay;
+  $('#b-stop').onclick = stop;
+  $('#b-skip').onclick = skip;
+  $('#b-faster').onclick = () => setBpm(S.bpm + 1);
+  $('#b-slower').onclick = () => setBpm(S.bpm - 1);
+  $('#bpm-slider').oninput = e => setBpm(+e.target.value);
+  $('#b-listen').onclick = listen;
+  $('#b-mic').onclick = micToggle;
+  $('#w-mic').onclick = micToggle;
+  $('#micnote-on').onclick = micToggle;
+  $('#b-reveal').onclick = toggleHint;
+  $('#s-beats').onchange = e => set('beats', +e.target.value);
+  $('#s-style').onchange = e => set('style', e.target.value);
+  $('#f-prog').onchange = e => set('prog', e.target.value);
+  $('#f-key').onchange = e => set('progKey', +e.target.value);
+  $('#f-keymode').onchange = e => set('keyMode', e.target.value);
+  let customT = 0;
+  $('#f-custom').oninput = e => {
+    clearTimeout(customT);
+    customT = setTimeout(() => {
+      const r = Th.parseProgression(e.target.value);
+      $('#custom-help').textContent = r.bad.length ? t('p.bad', { x: r.bad.join(', ') }) : t('p.ok', { n: r.chords.length });
+      if (r.chords.length) set('custom', e.target.value);
+    }, 450);
+  };
+  $('#perm-enabled').addEventListener('change', e => set('permVoice', e.target.checked));
+  $('#perm-rhythm').addEventListener('change', e => {
+    const rhythm = S.permRhythm.slice();
+    rhythm[+e.target.dataset.position] = +e.target.value;
+    set('permRhythm', rhythm);
+  });
+  $('#f-degs').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const d = +b.dataset.d, has = S.permDegs.includes(d);
+    if (has && S.permDegs.length <= 2) { toast(t('p.min2d')); return; }
+    set('permDegs', has ? S.permDegs.filter(x => x !== d) : DEGREES.filter(x => x === d || S.permDegs.includes(x)));
+  };
+  $('#f-qual').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const q = b.dataset.q, has = S.quals.includes(q);
+    if (has && S.quals.length === 1) { toast(t('p.min1')); return; }
+    set('quals', has ? S.quals.filter(x => x !== q) : SESSION_QUALS.filter(x => x === q || S.quals.includes(x)));
+  };
+  $('#f-roots').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const r = +b.dataset.r, has = S.roots.includes(r);
+    set('roots', has ? S.roots.filter(x => x !== r) : S.roots.concat(r).sort((a, b2) => a - b2));
+  };
+  $('#roots-wrap .quick').onclick = e => {
+    const b = e.target.closest('[data-roots]'); if (!b) return;
+    set('roots', b.dataset.roots === 'all' ? DEF.roots.slice() : []);
+  };
+  $('#map').addEventListener('click', e => {
+    const c = e.target.closest('.cell'); if (!c) return;
+    P.sel = { q: c.dataset.q, pc: +c.dataset.pc }; renderProgress();
+  });
+  // Configuració
+  $('#s-instr').onchange = e => set('instr', e.target.value);
+  $('#s-dev').onchange = e => { S.dev = e.target.value; saveS(); if (Pi.on) { Pi.stop(); micToggle(); } };
+  const ranges = { '#s-sens': ['sens', v => Math.round(v * 100) + ' %'], '#s-hold': ['hold', v => v + ' ms'], '#s-new': ['newPer', v => v], '#s-rampn': ['rampN', v => v], '#s-ramps': ['rampS', v => '+' + v + ' bpm'] };
+  for (const [id, [k, f]] of Object.entries(ranges)) {
+    $(id).addEventListener('input', e => {
+      S[k] = +e.target.value; $(id.replace('#s-', '#o-')).textContent = f(S[k]); saveS();
+      if (k === 'sens') Pi.sens = S.sens; if (k === 'hold') Pi.holdMs = S.hold;
+    });
+    $(id).addEventListener('change', () => onSetting(k));
+  }
+  for (const [id, k] of [['#s-aec', 'aec'], ['#s-countin', 'countIn'], ['#s-outfail', 'outFail'], ['#s-recall', 'recordAll'], ['#s-ramp', 'ramp']]) {
+    $(id).onchange = e => { set(k, e.target.checked); if (k === 'aec' && Pi.on) { Pi.stop(); micToggle(); } if (k === 'countIn') renderCta(); };
+  }
+  $('#mixer').addEventListener('input', e => { const k = e.target.dataset.k; if (!k) return; S.vol[k] = +e.target.value; saveS(); A.applyVolumes(S.vol); });
+  $('#b-calib').onclick = () => calibrate(false);
+  $('#b-calib2').onclick = () => calibrate(true);
+  $('#b-midi').onclick = $('#w-midi').onclick = async () => {
+    const ok = await Pi.midi();
+    if (ok && Pi.midiNames.length) $('#w-error').hidden = true;
+    renderMic();
+  };
+  Pi.onMidi = renderMic;
+  $('#b-export').onclick = () => {
+    const blob = new Blob([SRS.exportAll()], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = 'randomchord-' + SRS.localDay(Date.now()) + '.json'; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  };
+  $('#f-import').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { SRS.importAll(await f.text()); toast(t('s.imported')); newSession(); renderStreak(); } catch (err) { toast(t('s.importbad')); }
+    e.target.value = '';
+  };
+  $('#b-reset').onclick = async () => {
+    if (await confirmBox(t('c.title'), t('c.body'))) { SRS.resetAll(); toast(t('s.wiped')); newSession(); renderStreak(); }
+  };
+  // Dreceres de teclat
+  document.addEventListener('keydown', e => {
+    if (e.metaKey || e.ctrlKey || e.altKey || $('dialog[open]')) return;
+    const k = e.key;
+    if (e.target === $('#bpm-slider')) {
+      // Les fletxes horitzontals mouen el lliscador sense saltar cap acord.
+      if (k === 'ArrowLeft' || k === 'ArrowRight') return;
+    } else if (e.target.closest('input, textarea, select')) return;
+    if (k === ' ' && e.target.closest?.('.defaults, #b-about')) return;
+    if (k === ' ') { e.preventDefault(); if (e.target.blur) e.target.blur(); togglePlay(); }
+    else if (k === 'ArrowRight' || k === 'n' || k === 'N') skip();
+    else if ((k === 'h' || k === 'H') && !e.repeat) toggleHint();
+    else if ((k === 'm' || k === 'M') && !e.repeat) return micToggle();
+    else if (k === 'l' || k === 'L') listen();
+    else if (k === 'ArrowUp') { e.preventDefault(); setBpm(S.bpm + (e.shiftKey ? 5 : 1)); }
+    else if (k === 'ArrowDown') { e.preventDefault(); setBpm(S.bpm - (e.shiftKey ? 5 : 1)); }
+    else if (k === 'Escape') stop();
+  });
+  window.addEventListener('hashchange', route);
+  window.addEventListener('pagehide', stop);
+  // En segon pla el navegador pot suspendre la interfície però mantenir l’àudio.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+
+  // Benvinguda
+  $('#b-welcome').onclick = () => { $('#dlg-about').close(); welcome(); };
+  function welcome() {
+    const d = $('#dlg-welcome');
+    const options = Object.keys(INSTR).map(k => [k, ...t('instr.' + k).split(' · ')]);
+    const paint = () => seg($('#w-instr'), options, S.instr, v => { set('instr', v); paint(); }, true);
+    paint();
+    $('#w-error').hidden = true;
+    renderMic();
+    d.returnValue = '';
+    d.addEventListener('close', () => {
+      S.welcomed = true;
+      saveS();
+      if (d.returnValue === 'ok' && $('#v-practicar').hidden) location.hash = '#practicar';
+    }, { once: true });
+    d.showModal();
+  }
+
+  // ---------------- Inicialització ----------------
+  A.applyVolumes(S.vol);
+  applyI18n();
+  renderControls();
+  renderSettings();
+  newSession();
+  renderStreak();
+  route();
+  requestAnimationFrame(frame);
+  if (!S.welcomed) welcome();
+  window.RC = { S, P, onNote, play, stop, skip, set };
+}

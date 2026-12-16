@@ -1,0 +1,31 @@
+# Configuració local i credencials
+.env
+.env.*
+!.env.example
+.aws/
+.codex/
+.agents/
+*.pem
+*.key
+
+# Exportacions locals de les caixes de Leitner i de l’historial
+randomchord-????-??-??*.json
+
+# Editors, sistema i fitxers temporals
+.vscode/
+.idea/
+.directory
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo
+*.log
+
+# Eines de desenvolupament i proves
+node_modules/
+coverage/
+.cache/
+
+# Guia local de publicació i configuració del servidor
+/deploy/
