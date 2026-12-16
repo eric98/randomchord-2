@@ -577,7 +577,7 @@
     $('#stage').classList.toggle('empty', empty);
     for (const id of ['b-play', 'cta-play', 'b-skip', 'b-listen']) $('#' + id).disabled = empty;
     $('#stage-source').textContent = S.source === 'prog'
-      ? (S.prog === 'custom' ? t('p.custom') : progName(S.prog))
+      ? progName(S.prog)
       : t('src.' + S.source);
     renderChord(); renderNext(); renderCardInfo(); renderBeats(); renderTargets(); renderHints();
   }
@@ -709,7 +709,7 @@
     else sub.textContent = t('srs.left', { d: done, n: total }) + (fresh ? ' · ' + t('srs.new', { n: fresh }) : '');
     fill.style.width = (total ? Math.round(done / total * 100) : S.roots.length ? 100 : 0) + '%';
   }
-  const progName = id => id === 'custom' ? t('prog.custom') : t('prog.' + id);
+  const progName = id => t('prog.' + id);
   function renderTransport() {
     const playing = P.playing && !P.paused;
     $('#b-play').innerHTML = `<svg><use href="#i-${playing ? 'pause' : 'play'}"/></svg>`;

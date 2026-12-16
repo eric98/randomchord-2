@@ -29,3 +29,6 @@ coverage/
 
 # Guia local de publicació i configuració del servidor
 /deploy/
+
+# Esbossos locals de les imatges de previsualització
+/generated_images/

@@ -16,7 +16,7 @@ RandomChord és una aplicació web per practicar acords i improvisar amb acompan
 
 1. A la benvinguda, tria l’afinació del teu instrument. Per exemple, **Do** per a piano, guitarra o veu, **Si♭** per a trompeta en si bemoll i **Mi♭** per a saxo alt.
 2. Prem **Activa el micròfon** o **Connectar MIDI**. Si fas servir el micròfon, posa’t auriculars perquè l’acompanyament no interfereixi en la detecció.
-3. Tria **Notes de l’acord** i, a **Ordre dels acords**, selecciona **Progressions → Escriu els teus acords**. Escriu `Cmaj7` i deixa marcats els graus **1, 3, 5 i 7**. Amb el xifrat de jazz veuràs **CΔ7**.
+3. Tria **Notes de l’acord** i, a **Ordre dels acords**, selecciona **Progressions → Progressió personalitzada**. Escriu `Cmaj7` i deixa marcats els graus **1, 3, 5 i 7**. Amb el xifrat de jazz veuràs **CΔ7**.
 4. Selecciona **Fàcil** i prem **Començar**. Toca les notes **d’una en una**. L’acord es mantindrà fins que l’hagis completat.
 
 Toca **do, mi, sol** i un altre **do** més agut. El marcador indica **3/4 · 75 %** perquè repetir el do en una altra octava només compta una vegada. Toca **si** per arribar al **100 %**. A mesura que encertes les notes, apareixen al pentagrama.

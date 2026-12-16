@@ -943,7 +943,8 @@ test('El requadre blau indica l’ordre i el nom de cada progressió', () => {
     assert.equal(title(), ctx.I18N.ca['prog.' + prog]);
   }
   set('prog', 'custom');
-  assert.equal(title(), 'Els teus acords');
+  assert.equal(title(), 'Progressió personalitzada');
+  assert.match(el('f-prog').innerHTML, /<option value="custom">Progressió personalitzada<\/option>/);
   for (const label of ['Normal', 'Fàcil']) assert.ok(el('f-advance').innerHTML.includes(label));
   assert.match(html, /id="advance-help".*advh.tempo.*advh.complete/);
 });
