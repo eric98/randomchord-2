@@ -22,7 +22,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap">
 <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Noto+Music&display=swap">
-<link rel="stylesheet" href="css/app.css?v=11">
+<link rel="stylesheet" href="css/app.css?v=14">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -66,8 +66,9 @@
         </div>
         <div class="music">
           <div class="count" id="count"></div>
-          <div class="chordwrap">
-            <div class="chord" id="chord" aria-live="polite"></div>
+          <div class="chordwrap" aria-live="polite" aria-atomic="true">
+            <div class="chord" id="chord"></div>
+            <div class="chord-guide" id="chord-guide"></div>
             <div class="cardinfo" id="cardinfo"></div>
           </div>
           <div class="hints" id="hints" role="group" data-aria="h.staff" aria-label="Pentagrama">
@@ -77,7 +78,7 @@
         </div>
         <div class="beats" id="beats"></div>
         <div class="perm-row" id="targets"></div>
-        <div class="perm-row" id="next-perm" hidden></div>
+        <div class="perm-row" id="next-perm"></div>
         <div class="listening" id="listening">
           <div class="ear" id="ear">
             <div class="ear-l">
@@ -85,7 +86,6 @@
               <div class="heard"><b id="heard">—</b><span id="heard-c"></span></div>
               <div class="tuner" aria-hidden="true"><span></span><i id="needle" class="idle"></i></div>
             </div>
-            <output id="score" class="score" aria-label="Notes encertades" data-aria="sum.notes" hidden></output>
           </div>
           <button class="tbtn" id="b-listen" data-aria="k.l" aria-label="Escolta l’acord" data-title="k.l" title="Escolta l’acord"><svg><use href="#i-speaker"/></svg></button>
           <button class="micbtn" id="b-mic" type="button" aria-label="Micròfon" data-aria="s.device" aria-pressed="false">
@@ -256,6 +256,15 @@
     </div>
     <div class="card">
       <div class="setting-head">
+        <h2 data-i18n="s.practice">Pràctica</h2>
+        <button type="button" class="link defaults" id="defaults-practice" data-i18n="s.defaults">Restableix</button>
+      </div>
+      <label for="s-anticipation" data-i18n="s.anticipation">Anticipació del següent acord</label>
+      <select id="s-anticipation"></select>
+      <p class="help" data-i18n="s.anticipationHelp">A Normal, el xifrat gran, els graus o l’escala i el pentagrama s’avancen al canvi d’acord. Les files Actual i Següent sempre segueixen el so.</p>
+    </div>
+    <div class="card">
+      <div class="setting-head">
         <h2 data-i18n="s.ramp">Tempo progressiu</h2>
         <button type="button" class="link defaults" id="defaults-ramp" data-i18n="s.defaults">Restableix</button>
       </div>
@@ -271,7 +280,7 @@
       <div class="btnrow"><button class="btn" id="b-export" data-i18n="s.export">Exportar progrés</button><label class="btn" for="f-import" data-i18n="s.import">Importar</label><input type="file" id="f-import" accept="application/json,.json" hidden><button class="btn danger" id="b-reset" data-i18n="s.reset">Esborra el progrés</button></div>
       <div class="reset-config">
         <button type="button" class="link defaults" id="defaults-all" data-i18n="s.defaultsAll">Restableix la configuració</button>
-        <p class="help" data-i18n="s.defaultsHelp">Recupera els valors inicials de les cinc seccions sense esborrar el progrés.</p>
+        <p class="help" data-i18n="s.defaultsHelp">Recupera els valors inicials de totes les seccions sense esborrar el progrés.</p>
       </div>
       <h3 data-i18n="s.keys">Dreceres de teclat</h3>
       <dl class="keys">
@@ -299,8 +308,11 @@
     <input id="bpm-slider" type="range" min="30" max="260" step="1" value="80" aria-label="Tempo (bpm)">
     <button class="tbtn sm" id="b-faster" data-aria="tr.faster" aria-label="Més ràpid">+</button>
   </div>
-  <label class="tsel beats-select"><span data-i18n="t.beats">Temps</span><select id="s-beats" data-aria="p.beats" data-title="p.beats" aria-label="Temps per acord"></select></label>
-  <label class="tsel style-select"><span data-i18n="t.style">Acompanyament</span><select id="s-style"></select></label>
+  <div class="transport-options">
+    <select id="s-beats" data-aria="p.beats" data-title="p.beats" aria-label="Compàs"></select>
+    <select id="s-group" data-aria="p.group" data-title="p.group" aria-label="Agrupació"></select>
+    <select id="s-style" data-aria="t.style" data-title="t.style" aria-label="Acompanyament"></select>
+  </div>
 </footer>
 
 <dialog id="dlg-about" class="dlg welcome" aria-labelledby="about-title">
@@ -360,12 +372,12 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="js/i18n.js?v=13"></script>
-<script src="js/theory.js?v=10"></script>
+<script src="js/i18n.js?v=15"></script>
+<script src="js/theory.js?v=11"></script>
 <script src="js/srs.js"></script>
-<script src="js/audio.js?v=9"></script>
+<script src="js/audio.js?v=10"></script>
 <script src="js/pitch.js"></script>
 <script src="js/notation.js?v=11"></script>
-<script src="js/app.js?v=15"></script>
+<script src="js/app.js?v=18"></script>
 </body>
 </html>

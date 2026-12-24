@@ -87,22 +87,21 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 max(16px, env(safe-area-ins
 #b-reveal { flex: none; color: white; border-radius: 99px; padding: 7px 12px; background: rgb(0 0 0 / .15) }
 #b-reveal:hover, #b-reveal[aria-expanded=true] { background: rgb(0 0 0 / .27) }
 .music { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center }
-.score { font-size: 18px; font-weight: 750; color: var(--lemon); font-variant-numeric: tabular-nums }
 .a { font-family: var(--music); font-size: .55em; vertical-align: .62em; margin-left: .02em }
 .q { font-size: .5em; margin-left: .06em; font-weight: 700 }
 .chordwrap { --chord-size: clamp(40px, min(15cqw, 16vh), 132px); display: grid; justify-items: center; gap: 4px; text-align: center }
 .chord { font-size: var(--chord-size); font-weight: 850; line-height: .92; letter-spacing: -.01em; font-variation-settings: "wdth" 72; white-space: nowrap }
 .stage .chord.long { font-size: min(11cqw, 13vh, 105px) }
+.stage .chord.extended { font-size: min(9cqw, 11vh, 85px) }
+.cardinfo:empty { display: none }
 .cardinfo { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; font-size: 15px; color: rgb(255 255 255 / .85); min-height: 26px }
-.cardinfo .sep { opacity: .5 }
-.tag { padding: 2px 10px; border-radius: 99px; background: rgb(255 255 255 / .14); font-size: 13px; font-weight: 650 }
-.tag.new { background: var(--lemon); color: #11142a }
 .pips { display: inline-flex; gap: 3px }
 .pips i { width: 12px; height: 12px; border-radius: 3px; background: rgb(255 255 255 / .22) }
 .pips i.on { background: var(--lemon) }
 .detail .pips i, .dt-k .pips i { background: var(--surface2) } .detail .pips i.on { background: var(--cobalt) }
 .beats { display: flex; justify-content: center; gap: min(2cqw, 10px); min-height: 16px }
 .beats i { width: min(4cqw, 14px); aspect-ratio: 1; align-self: center; border-radius: 50%; border: 2px solid rgb(255 255 255 / .6); transition: transform .08s }
+.beats i.group { margin-inline-start: min(2.2cqw, 12px) }
 .beats i.past { background: rgb(255 255 255 / .55); border-color: transparent }
 .beats i.now { background: var(--lemon); border-color: var(--lemon); transform: scale(1.35) }
 .perm-row {
@@ -110,6 +109,7 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 max(16px, env(safe-area-ins
   padding: 10px 12px; border-radius: 14px; background: rgb(255 255 255 / .1);
 }
 .perm-chord { display: grid; grid-template-columns: 80px 1fr; align-items: center }
+.perm-chord:has(.tension) b { font-size: 28px }
 .perm-chord small { font-size: 15px; font-weight: 600; color: rgb(255 255 255 / .85) }
 .perm-chord b { font-size: 36px; line-height: 1.2; white-space: nowrap; font-variation-settings: "wdth" 80 }
 .scale-name {
@@ -123,20 +123,23 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 max(16px, env(safe-area-ins
   color: var(--lemon); font-size: 34px; font-weight: 800; line-height: 1.3;
   font-variation-settings: "wdth" 80; font-variant-numeric: tabular-nums;
 }
-.perm-degrees span { flex: 1; text-align: center; white-space: nowrap }
-.perm-degrees .hit { color: #142153; background: #79f6bf; border-radius: 10px }
-#targets[data-step] .perm-degrees::before, #targets[data-step] .perm-degrees::after {
+:is(.perm-degrees, .chord-guide) span { flex: 1; min-width: 0; text-align: center; white-space: nowrap }
+:is(.perm-degrees, .chord-guide) .hit { color: #142153; background: #79f6bf; border-radius: var(--cell-radius, 10px) }
+:is([data-step] .perm-degrees, .chord-guide[data-step])::before,
+:is([data-step] .perm-degrees, .chord-guide[data-step])::after {
   content: ""; position: absolute; pointer-events: none; inset-block: -2px;
 }
-#targets[data-step] .perm-degrees::before {
+:is([data-step] .perm-degrees, .chord-guide[data-step])::before {
   width: calc(100% / var(--cells)); transform: translateX(calc(100% * var(--step)));
-  background: rgb(255 255 255 / .14); border: 2px solid white; box-sizing: border-box; border-radius: 10px;
+  left: 0; background: rgb(255 255 255 / .14); border: 2px solid white; box-sizing: border-box; border-radius: var(--cell-radius, 10px);
 }
-#targets[data-step] .perm-degrees::after {
+:is([data-step] .perm-degrees, .chord-guide[data-step])::after {
   left: calc(100% * var(--cursor) / var(--cells)); width: 3px; margin-left: -1.5px;
   background: #fff; box-shadow: 0 0 4px #162269; border-radius: 3px;
 }
-@media (prefers-reduced-motion: reduce) { #targets[data-step] .perm-degrees::after { display: none } }
+@media (prefers-reduced-motion: reduce) {
+  :is([data-step] .perm-degrees, .chord-guide[data-step])::after { display: none }
+}
 .perm-voice { background: var(--surface); padding: 14px 16px; border-radius: 16px }
 .perm-voice > .mini { display: block; margin-top: 5px }
 .voice-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px }
@@ -150,9 +153,6 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 max(16px, env(safe-area-ins
   .scale-name { border: 0; padding: 0 }
   .perm-degrees { border: 0; font-size: clamp(18px, 5.7vw, 32px) }
 }
-@media (max-width: 480px) {
-  .stage .cardinfo { min-height: 50px; font-size: 13px; gap: 4px }
-}
 @media (max-height: 840px) and (min-width: 761px) {
   .stage { min-height: 0; padding-block: 18px; gap: 12px }
   .stage .chordwrap { --chord-size: min(15cqw, 13vh, 108px) }
@@ -160,8 +160,7 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 max(16px, env(safe-area-ins
 .listening { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px }
 .ear { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px; min-height: 52px; border-radius: 14px; background: rgb(0 0 0 / .16) }
 .ear-l { flex: 1 }
-.ear-ic, .heard, .score { flex: none }
-.score { white-space: nowrap }
+.ear-ic, .heard { flex: none }
 .ear.off .ear-l { opacity: .5 }
 .ear-l { display: flex; align-items: center; gap: 12px }
 .ear-ic { width: 24px; height: 24px; opacity: .8 }
@@ -215,7 +214,19 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 max(16px, env(safe-area-ins
 .scale small { flex-basis: 100% }
 .scale b, .scale span.ct { color: white; font-weight: 750 }
 /* L'acord, les alteracions i l'ajuda no han de moure les files mentre sona la roda. */
-.stage[data-mode=scale] .chordwrap { grid-template-rows: var(--chord-size) auto; align-items: center }
+.chordwrap { grid-template-rows: var(--chord-size) auto; align-items: center; min-width: 0 }
+.chord-guide {
+  --cell-radius: .26em;
+  display: flex; position: relative; width: min(96%, calc(var(--cells) * 1.65em));
+  color: var(--lemon); font-weight: 800; font-size: clamp(12px, 4cqw, 30px);
+  font-variant-numeric: tabular-nums; line-height: 1.3
+}
+.chord-guide span { border-radius: var(--cell-radius); transition: background-color .12s, color .12s }
+@media (max-width: 760px) { .chord-guide[data-step]::after { width: 2px; margin-left: -1px } }
+.stage[data-mode=scale] .chord-guide {
+  width: 96%; block-size: 2lh; display: grid; align-content: center; font-size: clamp(12px, 3.5cqw, 24px);
+  white-space: normal; word-spacing: normal; text-wrap: balance; overflow-wrap: anywhere
+}
 .stage[data-mode=scale] .perm-chord b { block-size: 1.2em }
 .stage[data-mode=scale] #b-reveal { inline-size: 13em; justify-content: center }
 .stage[data-mode=scale] .scale { block-size: calc(2lh + 2px); align-content: center }
@@ -225,8 +236,7 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 max(16px, env(safe-area-ins
   #b-reveal { font-size: 12px; padding: 7px 9px }
   .music { grid-template-columns: 44% 56% }
   .chordwrap { --chord-size: 14cqw }
-  .cardinfo { font-size: 12px; gap: 3px; flex-direction: column; min-height: 56px; justify-content: center; line-height: 1.2 }
-  .cardinfo .sep { display: none }
+  .cardinfo { font-size: 12px; gap: 3px; flex-direction: column; min-height: 18px; justify-content: center; line-height: 1.2 }
   .hints { padding-inline: 4px 0 }
   .count { left: 44% }
   .scale { font-size: 12px; gap: 1px 4px; min-height: 3.9em }
@@ -239,7 +249,6 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 max(16px, env(safe-area-ins
   .heard { min-width: 0; gap: 2px }
   .heard b { font-size: 21px }
   .heard span { font-size: 11px }
-  .score { font-size: 14px }
 }
 @container (max-width: 350px) {
   .stage[data-mode=scale] .scale { block-size: calc(4lh + 3px) }
@@ -254,7 +263,6 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 max(16px, env(safe-area-ins
   .heard { flex-wrap: wrap; line-height: 1.15 }
   .tuner { width: 100%; height: 5px; margin-block: 4px }
   .tuner i { height: 13px }
-  .score { font-size: 13px }
 }
 @container (max-width: 305px) {
   .ear { padding-inline: 5px }
@@ -304,8 +312,15 @@ textarea { resize: vertical; font-family: var(--f) }
 }
 .transport > * { flex: none }
 .transport { justify-content: center }
-.beats-select { min-width: 54px }
-.style-select { min-width: 128px }
+.transport-options { display: flex; gap: inherit }
+.transport select {
+  width: auto; min-height: 42px; padding: 6px 8px; border: 0; background: rgb(255 255 255 / .12);
+  color: #fff; font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.transport select:disabled { opacity: .55 }
+.transport select option { color: #111; background: #fff }
+#s-group { min-width: 82px }
+#s-style { min-width: 124px }
 .tbtn { width: 46px; height: 46px; border-radius: 50%; border: 0; background: rgb(255 255 255 / .1); color: #fff; display: grid; place-items: center; font-size: 22px; font-weight: 700 }
 .tbtn svg { width: 22px; height: 22px }
 .tbtn:disabled { opacity: .35; cursor: default }
@@ -322,9 +337,6 @@ textarea { resize: vertical; font-family: var(--f) }
 #bpm-slider { grid-area: 2 / 2; width: 100%; margin: 0; height: 26px; accent-color: var(--lemon); cursor: pointer }
 .bpm output { font-size: 26px; font-weight: 800; font-variation-settings: "wdth" 80 }
 .bpm span { font-size: 12px; opacity: .7 }
-.tsel { display: grid; gap: 2px; font-size: 12px; color: rgb(255 255 255 / .7) }
-.tsel select { min-height: 36px; padding: 4px 8px; background: rgb(255 255 255 / .1); color: #fff; border: 0; font-size: 15px }
-.tsel select option { color: #111 }
 .micbtn {
   display: grid; place-content: center; justify-items: center; gap: 5px; width: 46px; height: 48px;
   padding: 0; border: 0; border-radius: 12px; background: transparent; color: #b7bdd1
@@ -335,7 +347,7 @@ textarea { resize: vertical; font-family: var(--f) }
 .micbtn .lvl i { display: block; height: 100%; width: 0; background: var(--lemon) }
 .micbtn.on { color: var(--lemon) }
 .micbtn.wait { opacity: .6 }
-@media (min-width: 641px) and (max-width: 760px) {
+@media (min-width: 721px) and (max-width: 800px) {
   .transport { gap: 6px; padding-inline: 8px }
   .transport > .tempo { min-width: 156px; column-gap: 6px; padding: 0 }
 }
@@ -466,13 +478,19 @@ input[type=range] { accent-color: var(--cobalt); height: 32px }
   .stage { min-height: 400px; border-radius: 18px }
   .srsbar { flex-wrap: wrap; gap: 10px }
   .srs-prog { order: 3; flex-basis: 100% }
-  .transport { padding-inline: 8px }
-  .transport { gap: 5px }
-  .style-select { display: none }
-  .beats-select { min-width: 48px }
-  .beats-select select { padding-inline: 4px }
+}
+@media (max-width: 720px) {
+  body { padding-bottom: calc(132px + env(safe-area-inset-bottom, 0px)) }
+  .toast { bottom: calc(132px + env(safe-area-inset-bottom, 0px)) }
+  .transport {
+    display: grid; grid-template-columns: auto auto auto minmax(0, 1fr);
+    gap: 6px; padding-inline: 8px;
+  }
+  .transport-options { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(64px, 1fr) 1.6fr 1.6fr }
+  .transport select { width: 100%; padding-inline: 4px; font-size: 14px; min-height: 38px }
+  .transport #s-group, .transport #s-style { min-width: 0 }
   .tbtn { width: 42px; height: 42px } .tbtn.play { width: 52px; height: 52px } .tbtn.sm { width: 36px; height: 36px }
-  .transport > .tempo { flex: 1; min-width: 132px; padding: 0; column-gap: 2px }
+  .transport > .tempo { min-width: 132px; padding: 0; column-gap: 2px }
   .tempo .tbtn { grid-row: 1 }
   #bpm-slider { grid-column: 1 / -1 }
   .bpm { min-width: 42px } .bpm output { font-size: 22px }
@@ -483,6 +501,7 @@ input[type=range] { accent-color: var(--cobalt); height: 32px }
   .tabs a { font-size: 13px }
   .transport { gap: 3px; padding-inline: 4px }
   .transport > .tempo { min-width: 116px }
+  .transport select { font-size: 13px; padding-inline: 2px }
   .bpm span { display: none }
   .bpm { gap: 2px }
   .bpm output { font-size: 19px }

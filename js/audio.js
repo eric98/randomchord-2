@@ -336,18 +336,9 @@
     out.push(app);
     return out;
   }
-  const COMP_SWING = { 4: [[[0, 0.5]], [[0, 0.3], [1.66, 0.3]], [[0.66, 0.3], [2.66, 0.4]], [[1, 0.3], [2.66, 0.6]], [[0, 0.25], [2, 0.3], [3.66, 0.2]]], 2: [[[0, 0.4]], [[0.66, 0.3]], [[0, 0.25], [1.66, 0.2]]], 1: [[[0, 0.3]]] };
-  const COMP_BOSSA = { 4: [[[0, 0.45], [1.5, 0.45], [3, 0.4]], [[0.5, 0.4], [2, 0.4], [3.5, 0.4]], [[0, 0.4], [1.5, 0.3], [2.5, 0.3]]], 2: [[[0, 0.45], [1.5, 0.4]], [[0.5, 0.4]]], 1: [[[0, 0.4]]] };
+  const COMP_SWING = { 3: [[[0, 0.4], [1.66, 0.3]], [[0, 0.35], [2, 0.4]]], 4: [[[0, 0.5]], [[0, 0.3], [1.66, 0.3]], [[0.66, 0.3], [2.66, 0.4]], [[1, 0.3], [2.66, 0.6]], [[0, 0.25], [2, 0.3], [3.66, 0.2]]], 2: [[[0, 0.4]], [[0.66, 0.3]], [[0, 0.25], [1.66, 0.2]]], 1: [[[0, 0.3]]] };
+  const COMP_BOSSA = { 3: [[[0, 0.45], [1.5, 0.4]], [[0, 0.4], [2.5, 0.35]]], 4: [[[0, 0.45], [1.5, 0.45], [3, 0.4]], [[0.5, 0.4], [2, 0.4], [3.5, 0.4]], [[0, 0.4], [1.5, 0.3], [2.5, 0.3]]], 2: [[[0, 0.45], [1.5, 0.4]], [[0.5, 0.4]]], 1: [[[0, 0.4]]] };
   const pick = a => a[Math.floor(Math.random() * a.length)];
-  function compPattern(tbl, beats, swing) {
-    const out = [];
-    for (let b0 = 0; b0 < beats;) {
-      const len = beats - b0 >= 4 ? 4 : beats - b0 >= 2 ? 2 : 1;
-      for (const [o, d] of pick(tbl[len])) out.push([b0 + (swing ? o : o), d]);
-      b0 += len;
-    }
-    return out;
-  }
   const sw = (x, ratio) => { const f = x - Math.floor(x); return Math.abs(f - 0.66) < 0.02 ? Math.floor(x) + ratio : x; };
 
   const swingRatio = spb => 60 / spb > 200 ? 0.6 : 0.66;
@@ -377,7 +368,7 @@
   };
 
   // Programa el baix i l’harmonia de l’acord. La fonamental es dona en to de concert.
-  A.scheduleChord = function (st, info, conc, nextConc, beats, t, spb) {
+  A.scheduleChord = function (st, info, conc, nextConc, beats, t, spb, groups) {
     const instrument = (bus, synth) => (m, at, dur, strength) =>
       schedule(bus, at, dur, (start, length) => synth(m, start, length, strength));
     const playBass = instrument('bass', bass), playKeys = instrument('keys', ep), playPad = instrument('keys', pad);
@@ -386,77 +377,82 @@
     const ratio = swingRatio(spb);
     const v = voicing(info, conc, st.voicing); st.voicing = v;
     const fifthOffset = info.tones[2].semis;
-    if (s === 'swing') {
-      const line = walk(info, conc, nextConc, beats, st.bassPrev); st.bassPrev = line[0];
-      line.forEach((m, i) => playBass(m, t + i * spb, spb * 0.92, i === 0 ? 1 : 0.85));
-      st.bassPrev = line[line.length - 1];
-      for (const [o, d] of compPattern(COMP_SWING, beats, true)) { const tt = t + sw(o, ratio) * spb; v.forEach(m => playKeys(m, tt, d * spb, 0.75)); }
-    } else if (s === 'bossa') {
-      const r = nearest(conc, st.bassPrev ?? 36, 31, 45), f = r + fifthOffset <= 50 ? r + fifthOffset : r + fifthOffset - 12;
-      for (let b0 = 0; b0 < beats; b0 += 2) {
-        playBass(b0 % 4 === 0 ? r : f, t + b0 * spb, spb * Math.min(1.4, beats - b0), 0.95);
-        if (b0 + 1.5 < beats) playBass(f, t + (b0 + 1.5) * spb, spb * 0.45, 0.7);
-      }
-      st.bassPrev = r;
-      for (const [o, d] of compPattern(COMP_BOSSA, beats, false)) v.forEach(m => playKeys(m, t + o * spb, d * spb, 0.65));
-    } else if (s === 'reggae') {
-      // Acords curts a contratemps i baix sincopat amb la cinquena real de l’acord.
-      const root = nearest(conc, st.bassPrev ?? 36, 31, 43);
-      const fifth = nearest((conc + fifthOffset) % 12, root + 5, 31, 47);
+    const root = nearest(conc, st.bassPrev ?? 36, 31, 45);
+    const fifth = root + fifthOffset <= 50 ? root + fifthOffset : root + fifthOffset - 12;
+    if (s === 'pad') {
+      // El coixí és continu, fins i tot quan hi ha accents interns.
       st.bassPrev = root;
-      for (let b = 0; b < beats; b++) {
-        const offbeat = t + (b + 0.5) * spb;
-        v.forEach(m => playKeys(m, offbeat, 0.16 * spb, 0.72));
-        if (b % 4 === 0) playBass(root, t + b * spb, Math.min(1.15, beats - b) * spb, 1);
-        if (b % 4 === 1) playBass(fifth, offbeat, 0.42 * spb, 0.78);
-        if (b % 4 === 2) playBass(root, t + b * spb, Math.min(1.35, beats - b) * spb, 0.92);
-      }
-    } else if (s === 'ballad') {
-      const r = nearest(conc, st.bassPrev ?? 36, 28, 47);
-      const fifth = r + fifthOffset <= 50 ? r + fifthOffset : r + fifthOffset - 12;
-      for (let b0 = 0; b0 < beats; b0 += 2) playBass(b0 === 0 ? r : fifth, t + b0 * spb, spb * Math.min(1.9, beats - b0), 0.9);
-      st.bassPrev = r;
-      v.forEach((m, i) => playKeys(m, t + i * 0.035, beats * spb * 0.97, 0.6));
-    } else if (s === 'simple') {
-      // El baix alterna la fonamental i la cinquena cada dos temps. El piano toca l’acord cada quatre temps.
-      const r = nearest(conc, st.bassPrev ?? 36, 28, 47);
-      const fifth = r + fifthOffset <= 50 ? r + fifthOffset : r + fifthOffset - 12;
-      for (let b0 = 0; b0 < beats; b0 += 2) playBass(b0 % 4 === 0 ? r : fifth, t + b0 * spb, spb * Math.min(1.8, beats - b0), 0.85);
-      st.bassPrev = r;
-      for (let b0 = 0; b0 < beats; b0 += 4) v.forEach(m => playKeys(m, t + b0 * spb, Math.min(4, beats - b0) * spb * 0.6, 0.6));
-    } else if (s === 'pad') {
-      const r = nearest(conc, st.bassPrev ?? 36, 31, 45); st.bassPrev = r;
-      playBass(r, t, beats * spb * 0.98, 0.7);
+      playBass(root, t, beats * spb * 0.98, 0.7);
       v.forEach(m => playPad(m, t, beats * spb, 1));
+      return;
+    }
+    // El baix de swing s’apropa a l’acord següent una sola vegada, al final del compàs.
+    const line = s === 'swing' ? walk(info, conc, nextConc, beats, st.bassPrev) : null;
+    st.bassPrev = line ? line.at(-1) : root;
+    let offset = 0;
+    for (const length of groups) {
+      const start = t + offset * spb;
+      const accent = offset === 0 ? 1 : 0.9;
+      const low = (m, b, d, gain) => playBass(m, start + b * spb, Math.min(d, length - b) * spb, gain);
+      const chord = (b, d, gain) => v.forEach(m => playKeys(m, start + b * spb, d * spb, gain));
+      if (s === 'swing' || s === 'bossa') {
+        const swing = s === 'swing';
+        if (swing) {
+          for (let b = 0; b < length; b++) low(line[offset + b], b, 0.92, b === 0 ? accent : 0.76);
+        } else {
+          low(root, 0, 1.4, accent);
+          low(fifth, 1.5, 0.42, 0.65);
+          if (length === 4) { low(fifth, 2, 1.4, 0.8); low(fifth, 3.5, 0.42, 0.65); }
+        }
+        // En amalgama, el primer atac de cada grup fixa l’accent. La resta admet síncopes.
+        const patterns = (swing ? COMP_SWING : COMP_BOSSA)[length];
+        const pattern = pick(groups.length > 1 ? patterns.filter(p => p[0][0] === 0) : patterns);
+        for (const [o, d] of pattern) chord(swing ? sw(o, ratio) : o, d, (swing ? 0.75 : 0.65) * (o ? 0.85 : accent));
+      } else if (s === 'reggae') {
+        low(root, 0, 1.15, accent);
+        low(fifth, 1.5, 0.42, 0.75);
+        if (length === 4) low(root, 2, 1.35, 0.85);
+        for (let b = 0; b < length; b++) chord(b + 0.5, 0.16, b ? 0.62 : 0.75);
+      } else if (s === 'ballad' || s === 'simple') {
+        low(root, 0, 1.8, 0.9 * accent);
+        if (length > 2) low(fifth, 2, 1.8, 0.72);
+        if (s === 'simple') chord(0, length * 0.6, 0.6 * accent);
+        else v.forEach((m, i) => {
+          const delay = i * Math.min(0.035, spb * 0.1);
+          playKeys(m, start + delay, length * spb * 0.97 - delay, 0.6 * accent);
+        });
+      }
+      offset += length;
     }
   };
-  // Programa la bateria per a una pulsació. El paràmetre b indica el temps dins del compàs.
-  A.scheduleDrums = function (style, t, spb, b) {
+
+  // La posició es reinicia a cada grup, també quan se salta un acord a mig compàs.
+  A.scheduleDrums = function (style, t, spb, pos, length = 4, downbeat = pos === 0, alternate = false) {
     const ratio = swingRatio(spb);
+    const accent = downbeat ? 1 : pos === 0 ? 0.88 : 0.68;
     if (style === 'swing') {
-      hit('ride', t, b % 2 ? 0.75 : 0.62);
-      if (b % 2) { hit('ride', t + ratio * spb, 0.4); hit('hat', t, 0.55); }
-      hit('kick', t, 0.12);
+      hit('ride', t, 0.85 * accent);
+      if (pos % 2) { hit('ride', t + ratio * spb, 0.4); hit('hat', t, 0.55); }
+      hit('kick', t, pos === 0 ? 0.28 * accent : 0.12);
       if (Math.random() < 0.12) hit('snare', t + ratio * spb, 0.12 + Math.random() * 0.1);
     } else if (style === 'bossa') {
-      hit('shaker', t, 0.5); hit('shaker', t + spb / 2, 0.35);
-      const bar2 = Math.floor(b / 4) % 2;
-      const rims = bar2 ? [1, 2.5] : [0, 1.5, 3];
-      const pos = b % 4;
+      hit('shaker', t, 0.65 * accent); hit('shaker', t + spb / 2, 0.35);
+      const rims = length === 4 && alternate ? [1, 2.5] : [0, 1.5, 3];
       for (const r of rims) if (Math.floor(r) === pos) hit('rim', t + (r - pos) * spb, 0.5);
-      if (pos === 0 || pos === 2) hit('kick', t, 0.45);
-      if (pos === 1 || pos === 3) hit('kick', t + spb / 2, 0.3);
+      if (pos === 0 || (length === 4 && pos === 2)) hit('kick', t, 0.55 * accent);
+      else if (pos % 2) hit('kick', t + spb / 2, 0.3);
     } else if (style === 'reggae') {
-      // En el patró de reggae «one drop», el bombo i el cop de vora coincideixen al tercer temps.
-      hit('hat', t, 0.28);
+      // El «one drop» cau al tercer temps del grup de quatre i a l’inici dels grups curts.
+      hit('hat', t, 0.4 * accent);
       hit('hat', t + spb / 2, 0.62);
-      if (b % 4 === 2) { hit('kick', t, 0.85); hit('rim', t, 0.92); }
+      if (pos === (length === 4 ? 2 : 0)) { hit('kick', t, 0.85); hit('rim', t, 0.92); }
     } else if (style === 'simple') {
-      if (b % 2) hit('hat', t, 0.7); else hit('kick', t, 0.35);
+      if (pos === 0 || (length === 4 && pos === 2)) hit('kick', t, 0.6 * accent);
+      else hit('hat', t, 0.5);
     } else if (style === 'ballad') {
-      hit('brush', t, b % 2 ? 0.9 : 0.6);
-      if (b % 2) hit('hat', t, 0.3);
-      if (b % 4 === 0) hit('kick', t, 0.2);
+      hit('brush', t, 0.85 * accent);
+      if (pos % 2) hit('hat', t, 0.3);
+      if (pos === 0) hit('kick', t, 0.25 * accent);
     }
   };
   // Un sol atac de coixí, sense reverberació ni canvis als volums de la mescla.

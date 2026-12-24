@@ -19,19 +19,31 @@ RandomChord és una aplicació web per practicar acords i improvisar amb acompan
 3. Tria **Notes de l’acord** i, a **Ordre dels acords**, selecciona **Progressions → Progressió personalitzada**. Escriu `Cmaj7` i deixa marcats els graus **1, 3, 5 i 7**. Amb el xifrat de jazz veuràs **CΔ7**.
 4. Selecciona **Fàcil** i prem **Començar**. Toca les notes **d’una en una**. L’acord es mantindrà fins que l’hagis completat.
 
-Toca **do, mi, sol** i un altre **do** més agut. El marcador indica **3/4 · 75 %** perquè repetir el do en una altra octava només compta una vegada. Toca **si** per arribar al **100 %**. A mesura que encertes les notes, apareixen al pentagrama.
+Toca **do, mi, sol** i un altre **do** més agut. Veuràs tres graus marcats en verd, perquè repetir el do en una altra octava només compta una vegada. Toca **si** per completar l’acord. A mesura que encertes les notes, apareixen al pentagrama.
+
+Els graus es mostren sense alteracions. Per exemple, si veus **Cm7♭5** i l’ordre **5 3 7 1**, toca sol♭, mi♭, si♭ i do. Si l’exercici demana la tretzena de **C7♭9** i ha de ser menor, el xifrat ho concreta amb **C7♭9(♭13)**. El grau **13** correspon aleshores a la♭.
 
 Si necessites una pista, prem **H** per veure les notes o **L** per escoltar l’acord. L’ajuda visual comença desactivada i el navegador recorda la teva tria.
 
 ## Improvisa sobre un ii–V–I
 
-Tria **Escales per acords** i escriu `Dm7 G7 | Cmaj7` a la progressió pròpia. Selecciona **Swing**, **120 bpm** i **4 temps** per acord. Cada acord durarà dos segons.
+Tria **Escales per acords** i escriu `Dm7 G7 | Cmaj7` a la progressió pròpia. Selecciona **Swing**, **120 bpm** i **4/4**. Cada acord durarà dos segons.
 
 Prova de mantenir el **fa** quan passis de Dm7 a G7 i de baixar al **mi** quan arribis a Cmaj7. El fa és la tercera de Dm7 i la setena de G7. En baixar mig to, arribes a la tercera de Cmaj7.
 
 Prem **H** per veure l’escala al pentagrama. Les notes de l’acord hi apareixen en blanc i la resta, en gris. Sobre G7 et pot sortir la mixolídia, la bebop descendent o la disminuïda semitò-to. La tria és aleatòria a cada volta.
 
 En aquest mode, el micròfon s’apaga i pots improvisar lliurement. Quan tornes als altres modes, es recupera l’estat anterior del micròfon.
+
+## Compàs i anticipació
+
+A **Normal**, cada acord dura un compàs. A la barra inferior pots triar de **2/4** a **12/4** i canviar l’agrupació. Prova **5/4** a **3+2** i després a **2+3**. El segon accent passa del quart temps al tercer. L’entrada, el metrònom i els cercles de pulsació segueixen la mateixa agrupació.
+
+Les files **Actual** i **Següent** sempre són visibles i canvien amb la música. Si vols preparar el proper acord sense moure la mirada, fixa’t en el xifrat gran i els graus que té a sota. A **Escales per acords** hi veuràs el nom de l’escala.
+
+Mentre el xifrat gran correspon a l’acord que sona, els graus que encertes es marquen en verd tant a dalt com a la fila **Actual**. A **Permutacions**, el cursor de la marimba també es mou als dos llocs. Quan el xifrat gran s’avança, pots acabar l’acord seguint la fila **Actual**.
+
+A **Configuració → Pràctica → Anticipació del següent acord** pots avançar la part superior i el pentagrama un temps, dos temps (per defecte) o des del primer temps del compàs. Per exemple, en un 4/4 de Dm7 a G7, a partir del tercer temps ja veuràs G7 a dalt mentre continues tocant Dm7. A **Fàcil** o amb l’anticipació desactivada, a dalt sempre hi veuràs l’acord actual.
 
 ## Repàs i progrés
 

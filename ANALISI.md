@@ -30,7 +30,7 @@ RandomChord ofereix tres maneres de practicar sobre una roda d’acords. L’apl
 
 ### Lectura i ajuda
 
-A **Notes de l’acord**, si es demanen els graus 1, 3, 5 i 7 de Cmaj7, tocar do, mi, sol i un altre do dona tres encerts de quatre. Falta el si. El pentagrama mostra en gris clar les notes encertades. Tant en aquest mode com a **Permutacions**, els graus apareixen a les files **Actual** i **Següent**.
+A **Notes de l’acord**, si es demanen els graus 1, 3, 5 i 7 de Cmaj7, tocar do, mi, sol i un altre do dona tres encerts de quatre. Falta el si. El pentagrama mostra en gris clar les notes encertades. Tant en aquest mode com a **Permutacions**, els graus apareixen sense alteracions a les files **Actual** i **Següent**. El xifrat indica les tensions alterades demanades. Els encerts es marquen en verd i els percentatges i les caixes es consulten a **Progrés**.
 
 L’ajuda comença desactivada. El botó del pentagrama i la tecla **H** permeten activar-la o desactivar-la en qualsevol moment. El navegador recorda la tria. Amb l’ajuda activada es veuen l’acord complet i una escala suggerida.
 
@@ -41,8 +41,9 @@ En aquest mode, l’acompanyament canvia d’acord al ritme marcat. Es pot triar
 ### Durada i acompanyament
 
 - A **Normal**, el tempo marca la durada de cada pulsació. A 120 bpm, quatre temps duren dos segons.
-- El selector **Temps** de la barra inferior fixa una durada de 2 a 12 temps per a cada acord, també a **Progressions**. En canviar el tempo, el so i els indicadors visuals s’ajusten a l’instant sense reiniciar la pulsació.
-- A **Fàcil**, l’acord es manté fins que s’han encertat tots els graus o se salta manualment. El selector de temps queda desactivat.
+- La barra inferior permet triar el compàs, de 2/4 a 12/4, i l’agrupació dels temps. Cada acord dura un compàs, també a **Progressions**. El compàs d’entrada segueix els mateixos accents. En canviar el tempo, el so i els indicadors visuals s’ajusten a l’instant sense reiniciar la pulsació.
+- A **Configuració → Pràctica**, l’anticipació avança el xifrat gran, els graus o el nom de l’escala i el pentagrama un o dos temps abans del canvi, o des del primer temps del compàs. Es pot desactivar. Les files **Actual** i **Següent** es mantenen visibles i canvien alhora que l’acompanyament. La puntuació segueix l’acord que sona i la consulta de l’ajuda visual s’atribueix a l’acord del pentagrama.
+- A **Fàcil**, l’acord es manté fins que s’han encertat tots els graus o se salta manualment. Els selectors de compàs i agrupació queden desactivats.
 
 L’aplicació sintetitza el baix, el piano, la bateria, el coixí i la marimba. El músic pot ajustar la mescla i triar swing, bossa nova, reggae, balada, acompanyament senzill, coixí o només clic. Per als instruments transpositors, les notes es mostren en l’afinació escrita i l’acompanyament sona en el to real.
 

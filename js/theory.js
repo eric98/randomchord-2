@@ -135,8 +135,18 @@
     const l = LETTERS.indexOf(m[1].toUpperCase());
     const a = m[2] === 'b' || m[2] === '♭' ? -1 : m[2] ? 1 : 0;
     const suf = m[3].replaceAll('♭', 'b').replaceAll('♯', '#').replace(/\/.*$/, '').replace(/\s/g, '');
+    // Admet també el xifrat que apareix a la pràctica, com C7♭9(♭13).
+    const extra = /\((b13|#11)\)$/.exec(suf);
+    const base = extra ? suf.slice(0, extra.index) : suf;
     for (const [re, q, ninth] of SUFFIX) {
-      if (re.test(suf)) return { pc: mod(NAT[l] + a, 12), q, ninth: !!ninth || q.endsWith('b9') };
+      if (!re.test(base)) continue;
+      const chord = { pc: mod(NAT[l] + a, 12), q, ninth: !!ninth || q.endsWith('b9') };
+      if (extra) {
+        const label = extra[1].replace('b', '♭').replace('#', '♯');
+        if (!QUALITIES[q].tens.some(([degree, semis]) => degLabel(degree, semis) === label)) return null;
+        chord.extension = label;
+      }
+      return chord;
     }
     return null;
   }
