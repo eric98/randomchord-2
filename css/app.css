@@ -447,19 +447,15 @@ input[type=range] { accent-color: var(--cobalt); height: 32px }
 .steps { margin: 0 0 18px; padding: 0; list-style: none; display: grid; gap: 12px }
 .steps li { display: grid; gap: 2px; padding-left: 16px; border-left: 4px solid var(--lemon) }
 .steps li span { color: var(--muted) }
-#w-intro { margin: 0 }
+.welcome .logo { flex: none }
+#w-intro { margin: 6px 0 0; color: #fff; line-height: 1.4 }
 .welcome section { margin: 16px 0 }
 .welcome section .btnrow, #w-instr { margin-top: 8px }
 #w-mic[aria-pressed=true] { background: var(--lemon); color: #0f1222 }
 #w-midi-res { overflow-wrap: anywhere }
-.welcome-modes { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 6px 0 0; font-size: 15px }
-.welcome-modes dt { font-weight: 650 }
-.welcome-modes dd { margin: 0; color: var(--muted) }
 #w-instr { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 @media (max-width: 540px) {
-  .welcome-modes, #w-instr { grid-template-columns: 1fr }
-  .welcome-modes { gap: 0 }
-  .welcome-modes dd + dt { margin-top: 6px }
+  #w-instr { grid-template-columns: 1fr }
   .welcome .wl-hero { padding: 14px; gap: 10px }
   .welcome .btnrow button { flex: auto }
 }
