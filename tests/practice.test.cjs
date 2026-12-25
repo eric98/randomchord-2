@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Eric G.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -2103,4 +2106,153 @@ test('L’anticipació separa els encerts i el cursor fins i tot si es repeteix 
   assert.equal(guide.dataset.step, '0');
   el('b-play').onclick();
   assert.equal(guide.dataset.step, undefined);
+});
+
+// Programem un sol acord amb prou antelació per inspeccionar la planificació sense generar àudio.
+function planChord(audio, info, root, state) {
+  audio.start(120, () => {}, 1);
+  audio.scheduleChord(state, info, root, null, 1, 1, 0.5, [1]);
+  audio.stop();
+  return state;
+}
+
+test('El piano conserva les tensions, el registre i la conducció de veus en els 144 acords i les seves transicions', async () => {
+  const { ctx } = setup(fixed);
+  const { AudioEngine: audio, Theory: theory } = ctx;
+  await audio.ensure();
+
+  // Intervals aprovats per al piano. El baix completa l’acord amb la fonamental.
+  const intervals = {
+    maj7: [2, 4, 7, 11], '7': [2, 4, 9, 10], '7b9': [1, 4, 7, 10], m7: [2, 3, 7, 10],
+    m7b5: [2, 3, 6, 10], m7b5b9: [1, 3, 6, 10], '7#5': [2, 4, 8, 10], '7#5b9': [1, 4, 8, 10],
+    mMaj7: [2, 3, 7, 11], '6': [2, 4, 7, 9], m6: [2, 3, 7, 9], '7sus4': [2, 5, 7, 10]
+  };
+  assert.deepEqual(Object.keys(intervals).sort(), Array.from(theory.QUALITY_ORDER).sort());
+  const keyboard = Array.from({ length: 24 }, (_, i) => 48 + i);
+  const cases = Object.entries(intervals).flatMap(([q, semis]) =>
+    Array.from({ length: 12 }, (_, root) => {
+      // Quatre tecles consecutives de les vuit que queden en filtrar dues octaves.
+      const keys = keyboard.filter(m => semis.includes((m - root) % 12));
+      const shapes = [0, 1, 2, 3].map(i => keys.slice(i, i + 4));
+      return { info: theory.chordInfo(root, q), root, shapes };
+    })
+  );
+  function expected(shapes, previous) {
+    // Cost en dècimes per comparar també els empats sense arrodoniments.
+    const costs = shapes.map(notes => {
+      const travel = previous ? notes.reduce((sum, m, i) => sum + Math.abs(m - previous[i]), 0) : 0;
+      return 10 * travel + 3 * Math.abs(notes[0] + notes[3] - 120);
+    });
+    return shapes[costs.indexOf(Math.min(...costs))];
+  }
+  const starts = [null, ...cases.map(c => expected(c.shapes, null))];
+  for (const { info, root, shapes } of cases) for (const previous of starts) {
+    const state = planChord(audio, info, root, { style: 'pad', voicing: previous });
+    assert.deepEqual(Array.from(state.voicing), expected(shapes, previous),
+      `Fonamental ${root}, acord ${info.q}, veus anteriors ${previous}`);
+  }
+});
+
+test('El baix tria l’octava més propera en tots dos registres i la més greu en cas d’empat', async () => {
+  const { ctx } = setup(fixed);
+  const { AudioEngine: audio, Theory: theory } = ctx;
+  await audio.ensure();
+  for (const [style, low, high] of [['swing', 28, 50], ['pad', 31, 45]]) {
+    for (let root = 0; root < 12; root++) {
+      const info = theory.chordInfo(root, 'maj7');
+      const options = Array.from({ length: high - low + 1 }, (_, i) => low + i).filter(m => m % 12 === root);
+      for (let reference = 0; reference < 128; reference++) {
+        const distances = options.map(m => Math.abs(m - reference));
+        const expected = options[distances.indexOf(Math.min(...distances))];
+        const state = planChord(audio, info, root, { style, bassPrev: reference });
+        assert.equal(state.bassPrev, expected, `${style}, fonamental ${root}, referència ${reference}`);
+      }
+    }
+  }
+});
+
+test('Les arrencades simultànies comparteixen el mesclador i la bateria, fins i tot si falla un so', async () => {
+  const { ctx, sounds } = setup(fixed);
+  const audio = ctx.AudioEngine;
+  let renders = 0, mixers = 0;
+  ctx.OfflineAudioContext.prototype.startRendering = async () => {
+    if (++renders === 1) throw new Error('No s’ha pogut sintetitzar el plat');
+    return {};
+  };
+  const compressor = ctx.AudioContext.prototype.createDynamicsCompressor;
+  ctx.AudioContext.prototype.createDynamicsCompressor = function () {
+    mixers++;
+    return compressor.call(this);
+  };
+  const [first, second] = await Promise.all([audio.ensure(), audio.ensure()]);
+  assert.equal(first, second);
+  assert.equal(mixers, 1);
+  assert.equal(renders, 9);
+  audio.click(0, true);
+  assert.equal(sounds.length, 1);
+  assert.equal(await audio.ensure(), first);
+  assert.equal(renders, 9);
+});
+
+test('Silenciar la guia, tornar a escoltar l’acord i fer pausa desconnecten només les entrades anteriors', async () => {
+  const { ctx, tick } = setup(fixed);
+  const audio = ctx.AudioEngine;
+  const fades = [], disconnected = [];
+  const gain = ctx.AudioContext.prototype.createGain;
+  ctx.AudioContext.prototype.createGain = function () {
+    const node = gain.call(this);
+    node.gain.setTargetAtTime = (value, time, release) => {
+      if (value === 0) fades.push({ node, time, release });
+    };
+    node.disconnect = () => disconnected.push(node);
+    return node;
+  };
+  await audio.ensure();
+  const info = ctx.Theory.chordInfo(0, 'maj7');
+  await audio.preview(info, 0);
+  audio.cutPermutation();
+  await audio.preview(info, 0);
+  assert.equal(fades.length, 2);
+  assert.ok(fades.every(x => x.release === 0.005 && x.time === 0));
+  tick(59);
+  assert.equal(disconnected.length, 0);
+  tick(1);
+  assert.deepEqual(disconnected, fades.map(x => x.node));
+
+  audio.cut(0.15);
+  assert.equal(audio.previewUntil, 0);
+  assert.equal(fades.length, 8);
+  assert.ok(fades.slice(2).every(x => x.release === 0.03 && x.time === 0.15));
+  assert.equal(new Set(fades.map(x => x.node)).size, 8);
+  tick(600);
+  assert.deepEqual(disconnected, fades.map(x => x.node));
+});
+
+test('El projecte identifica la GPLv3 i els crèdits enllacen el codi font en els tres idiomes', () => {
+  const license = read('LICENSE');
+  assert.match(license, /^\s*GNU GENERAL PUBLIC LICENSE\s+Version 3, 29 June 2007/);
+  assert.ok(license.includes('END OF TERMS AND CONDITIONS'));
+  for (const file of ['README.md', 'THIRD_PARTY_NOTICES.md']) {
+    assert.ok(read(file).includes('GPL-3.0-only'), file);
+  }
+  assert.ok(html.includes('href="https://github.com/eric98/randomchord-2"'));
+  assert.ok(html.includes('download="RandomChord-GPLv3.txt"'));
+  for (const dict of Object.values(setup().ctx.I18N)) {
+    assert.match(dict['s.gpl'], /GPLv3/);
+    assert.match(dict['s.terms'], /GPLv3/);
+    assert.ok(dict['s.source']);
+  }
+});
+
+test('Els crèdits ofereixen els tres avisos locals i les tipografies conserven l’OFL', () => {
+  for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'assets/OFL.txt']) {
+    assert.ok(html.includes(`href="${file}" download`), file);
+    assert.ok(read('README.md').includes(`(${file})`), file);
+  }
+  assert.match(read('assets/OFL.txt'), /SIL OPEN FONT LICENSE Version 1\.1/i);
+  const notices = read('THIRD_PARTY_NOTICES.md');
+  for (const name of fs.readdirSync(path.join(__dirname, '..', 'assets'))) {
+    assert.ok(notices.includes(`assets/${name}`), name);
+  }
+  assert.ok(notices.includes('randomchord.png'));
 });

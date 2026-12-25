@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Eric G.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
 /* El dispositiu processa el senyal del micròfon amb el detector YIN, filtra el soroll i rep les notes MIDI. */
 (function () {
   const P = {

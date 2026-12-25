@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Eric G.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
 /* Pentagrama en SVG. Totes les coordenades són relatives a la posició de la nota. */
 (function () {
   // El centre del sostingut i la panxa del bemoll coincideixen amb el cap de la nota.

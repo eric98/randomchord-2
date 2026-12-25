@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Eric G.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
 /* RandomChord — estat de l’aplicació, bucle de pràctica, avaluació de cada acord i vistes. */
 {
   const $ = s => document.querySelector(s);

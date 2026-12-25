@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Eric G.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
 /* Teoria musical — grafia de les notes, tipus d’acord, escales, progressions i interpretació del xifrat. */
 (function () {
   const LETTERS = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];

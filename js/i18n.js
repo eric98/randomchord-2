@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Eric G.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
 /* Textos de la interfície. El català és l’idioma per defecte. */
 window.I18N = {
   es: {
@@ -93,6 +96,8 @@ window.I18N = {
     's.defaultsLabel': 'Restablecer los valores de «{section}»',
     's.credit': "RandomChord es una evolución de un",
     's.author': 'Creada por Eric G.', 's.by': 'de Edu Torné.',
+    's.terms': 'Puedes modificar y redistribuir el programa bajo la GPLv3. Se distribuye sin garantía.',
+    's.source': 'Código fuente', 's.gpl': 'Licencia GPLv3', 's.notices': 'Créditos y avisos', 's.ofl': 'Tipografías (OFL)',
     's.synthesis': "Todo el sonido se sintetiza en el navegador sin bibliotecas de audio externas.",
     'about.title': '¿Qué es RandomChord?',
     'about.intro': 'RandomChord te ayuda a improvisar sobre una rueda de acordes. Elige los grados, el estilo y el tempo del acompañamiento y toca las notas de una en una.',
@@ -206,6 +211,8 @@ window.I18N = {
     's.defaultsLabel': 'Restableix els valors de «{section}»',
     's.credit': "RandomChord és una evolució d'un",
     's.author': 'Creada per Eric G.', 's.by': 'd’Edu Torné.',
+    's.terms': 'Pots modificar i redistribuir el programa sota la GPLv3. Es distribueix sense garantia.',
+    's.source': 'Codi font', 's.gpl': 'Llicència GPLv3', 's.notices': 'Crèdits i avisos', 's.ofl': 'Tipografies (OFL)',
     's.synthesis': "No s'utilitzen llibreries de so externes, tot el so se sintetitza al navegador.",
     'about.title': 'Què és RandomChord?',
     'about.intro': 'RandomChord t’ajuda a improvisar sobre una roda d’acords. Tria els graus, l’estil i el tempo de l’acompanyament i toca les notes d’una en una.',
@@ -319,6 +326,8 @@ window.I18N = {
     's.defaultsLabel': 'Reset {section} to defaults',
     's.credit': "RandomChord evolved from a",
     's.author': 'Created by Eric G.', 's.by': 'by Edu Torné.',
+    's.terms': 'You may modify and redistribute the program under the GPLv3. It comes without warranty.',
+    's.source': 'Source code', 's.gpl': 'GPLv3 license', 's.notices': 'Credits and notices', 's.ofl': 'Fonts (OFL)',
     's.synthesis': "All sound is synthesized in the browser without external audio libraries.",
     'about.title': 'What is RandomChord?',
     'about.intro': 'RandomChord helps you improvise over chord progressions. Choose the degrees, style and tempo of the backing track, then play one note at a time.',

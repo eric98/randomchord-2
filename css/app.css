@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Eric G.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
 @font-face { font-family: "RC Display"; src: url(../assets/NotoSans-Black.woff2) format("woff2"); font-weight: 900; font-display: swap }
 @font-face { font-family: "RC Condensed"; src: url(../assets/NotoSans-CondensedBlack.woff2) format("woff2"); font-weight: 900; font-display: swap }
 @font-face { font-family: "Noto Music"; src: url(../assets/NotoMusic-Regular.woff2) format("woff2"); font-display: swap }
@@ -383,6 +386,8 @@ textarea { resize: vertical; font-family: var(--f) }
 .reset-config { padding-block: 4px 12px; border-block: 1px solid var(--line) }
 .byline { white-space: nowrap }
 .credit a { color: var(--cobalt-ink); font-weight: 700 }
+.credit-files { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px }
+.credit-files a { padding-block: 4px }
 .card label output { font-weight: 800; color: var(--ink); margin-left: 6px }
 input[type=range] { accent-color: var(--cobalt); height: 32px }
 .check { display: flex !important; gap: 10px; align-items: flex-start; color: var(--ink) !important; font-weight: 500 !important; font-size: 15px !important; cursor: pointer }

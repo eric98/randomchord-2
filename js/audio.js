@@ -1,6 +1,10 @@
+/* SPDX-FileCopyrightText: 2026 Eric G.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
 /* Motor d’àudio — programació anticipada dels sons, síntesi dels instruments i acompanyament. */
 (function () {
-  let ctx = null, master, backing, comp, rev, gen = null, kitReady;
+  let ctx = null, master, backing, inputs, kitReady;
+  let levels = {};
   const buses = ['click', 'bass', 'keys', 'drums', 'perm'];
   const vol = {};
   const SMP = {};
@@ -9,10 +13,12 @@
   const A = { previewUntil: 0 };
 
   A.ensure = async function () {
+    // Totes les pulsacions comparteixen la mescla i la bateria de la primera arrencada.
     if (!ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      ctx = new AC({ latencyHint: 'interactive' });
-      build();
+      const Context = window.AudioContext || window.webkitAudioContext;
+      ctx = new Context({ latencyHint: 'interactive' });
+      buildMixer();
+      kitReady = renderKit();
     }
     if (ctx.state !== 'running') await ctx.resume();
     await kitReady;
@@ -22,55 +28,68 @@
   A.now = () => (ctx ? ctx.currentTime : 0);
   A.outLat = () => (ctx ? (ctx.outputLatency || ctx.baseLatency || 0) : 0);
 
-  function build() {
-    master = ctx.createGain();
-    comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -16; comp.ratio.value = 3; comp.attack.value = 0.004; comp.release.value = 0.2;
-    master.connect(comp); comp.connect(ctx.destination);
-    backing = ctx.createGain(); backing.connect(master);
-    rev = ctx.createConvolver(); rev.buffer = impulse(2.2, 2.8);
-    const rg = ctx.createGain(); rg.gain.value = 0.22; rev.connect(rg); rg.connect(backing);
-    for (const b of buses) {
-      vol[b] = ctx.createGain(); vol[b].connect(backing);
-    }
-    const sk = ctx.createGain(); sk.gain.value = 0.35; vol.keys.connect(sk); sk.connect(rev);
-    const sd = ctx.createGain(); sd.gain.value = 0.18; vol.drums.connect(sd); sd.connect(rev);
-    newGen();
-    kitReady = renderKit();
-    A.applyVolumes(A._vols || {});
+  function gainInto(destination, level) {
+    const node = ctx.createGain();
+    if (level !== undefined) node.gain.value = level;
+    node.connect(destination);
+    return node;
   }
-  // Agrupem els nodes per poder-los silenciar alhora quan s’atura la reproducció o es posa en pausa.
-  function newGen() {
-    const g = {};
-    for (const b of buses) { g[b] = ctx.createGain(); g[b].connect(vol[b]); }
-    gen = g;
+
+  function buildMixer() {
+    const compressor = ctx.createDynamicsCompressor();
+    const settings = { threshold: -16, ratio: 3, attack: 0.004, release: 0.2 };
+    for (const [param, value] of Object.entries(settings)) compressor[param].value = value;
+    compressor.connect(ctx.destination);
+    master = gainInto(compressor);
+    backing = gainInto(master);
+
+    // L’escolta de l’acord va directament al volum general. Només reverberen el teclat i la bateria.
+    const room = ctx.createConvolver();
+    room.buffer = impulse(2.2, 2.8);
+    room.connect(gainInto(backing, 0.22));
+    for (const bus of buses) vol[bus] = gainInto(backing);
+    vol.keys.connect(gainInto(room, 0.35));
+    vol.drums.connect(gainInto(room, 0.18));
+    inputs = openInputs();
+    A.applyVolumes(levels);
   }
+
+  A.applyVolumes = function (values) {
+    levels = values;
+    if (!master) return;
+    master.gain.value = levels.master ?? 0.8;
+    for (const bus of buses) vol[bus].gain.value = (levels[bus] ?? 0.7) * 1.1;
+  };
+
+  // Els controls de volum són permanents. Les entrades es renoven en tallar el so.
+  function openInputs() {
+    return Object.fromEntries(buses.map(bus => [bus, gainInto(vol[bus])]));
+  }
+
+  function fadeOut(nodes, at, release = 0.005, detachMs = 60) {
+    for (const node of nodes) node.gain.setTargetAtTime(0, at, release);
+    setTimeout(() => {
+      for (const node of nodes) node.disconnect();
+    }, detachMs);
+  }
+
   A.cut = function (at) {
-    if (!ctx || !gen) return;
-    const old = gen, t = at ?? ctx.currentTime;
+    if (!inputs) return;
+    const time = at ?? ctx.currentTime;
     T.sounds.length = 0;
     A.previewUntil = 0;
-    backing.gain.cancelScheduledValues(t);
-    backing.gain.setTargetAtTime(1, t, 0.02);
-    for (const k in old) { old[k].gain.setTargetAtTime(0, t, 0.03); }
-    setTimeout(() => { for (const k in old) try { old[k].disconnect(); } catch (e) { /* */ } }, 600);
-    newGen();
+    backing.gain.cancelScheduledValues(time);
+    backing.gain.setTargetAtTime(1, time, 0.02);
+    fadeOut(Object.values(inputs), time, 0.03, 600);
+    inputs = openInputs();
   };
-  // Silencia també les notes programades per endavant, sense tallar la resta del grup.
+
+  // Canviar la guia no ha de tallar l’acompanyament ni l’escolta de l’acord.
   A.cutPermutation = function () {
-    if (!gen) return;
+    if (!inputs) return;
     T.sounds = T.sounds.filter(e => e.bus !== 'perm');
-    const old = gen.perm;
-    old.gain.setTargetAtTime(0, ctx.currentTime, 0.005);
-    setTimeout(() => old.disconnect(), 60);
-    gen.perm = ctx.createGain();
-    gen.perm.connect(vol.perm);
-  };
-  A.applyVolumes = function (v) {
-    A._vols = v;
-    if (!ctx) return;
-    master.gain.value = (v.master ?? 0.8);
-    for (const b of buses) vol[b].gain.value = (v[b] ?? 0.7) * 1.1;
+    fadeOut([inputs.perm], ctx.currentTime);
+    inputs.perm = gainInto(vol.perm);
   };
 
   function impulse(sec, decay) {
@@ -89,10 +108,20 @@
     fn(oc, noise);
     return oc.startRendering();
   }
-  function env(g, t, a, peak, dec) { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + dec); }
+  // Les rampes exponencials necessiten un valor inicial estrictament positiu.
+  const floorGain = 0.0001;
+  function attack(gain, start, peak, rise) {
+    gain.setValueAtTime(floorGain, start);
+    gain.exponentialRampToValueAtTime(peak, start + rise);
+  }
+  function strike(node, peak, rise, decay) {
+    attack(node.gain, 0, peak, rise);
+    node.gain.exponentialRampToValueAtTime(floorGain, rise + decay);
+  }
+
   async function renderKit() {
     const metal = (oc, out, base, dur, peak) => {
-      const g = oc.createGain(); env(g, 0, 0.002, peak, dur);
+      const g = oc.createGain(); strike(g, peak, 0.002, dur);
       const hp = oc.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 6500;
       const bp = oc.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 9000; bp.Q.value = 0.6;
       for (const r of [2, 3, 4.16, 5.43, 6.79, 8.21]) { const o = oc.createOscillator(); o.type = 'square'; o.frequency.value = base * r; o.connect(bp); o.start(0); o.stop(dur + 0.05); }
@@ -102,51 +131,55 @@
       ride: render(1.4, (oc, noise) => {
         metal(oc, oc.destination, 300, 1.2, 0.16);
         const n = noise(), hp = oc.createBiquadFilter(), g = oc.createGain();
-        hp.type = 'highpass'; hp.frequency.value = 7000; env(g, 0, 0.002, 0.22, 0.9); n.connect(hp); hp.connect(g); g.connect(oc.destination); n.start(0);
+        hp.type = 'highpass'; hp.frequency.value = 7000; strike(g, 0.22, 0.002, 0.9); n.connect(hp); hp.connect(g); g.connect(oc.destination); n.start(0);
       }),
       hat: render(0.12, (oc, noise) => {
         const n = noise(), hp = oc.createBiquadFilter(), g = oc.createGain();
-        hp.type = 'highpass'; hp.frequency.value = 7500; env(g, 0, 0.002, 0.5, 0.06); n.connect(hp); hp.connect(g); g.connect(oc.destination); n.start(0);
+        hp.type = 'highpass'; hp.frequency.value = 7500; strike(g, 0.5, 0.002, 0.06); n.connect(hp); hp.connect(g); g.connect(oc.destination); n.start(0);
         metal(oc, oc.destination, 400, 0.05, 0.15);
       }),
       kick: render(0.4, (oc) => {
         const o = oc.createOscillator(), g = oc.createGain();
         o.frequency.setValueAtTime(120, 0); o.frequency.exponentialRampToValueAtTime(44, 0.12);
-        env(g, 0, 0.003, 0.9, 0.32); o.connect(g); g.connect(oc.destination); o.start(0); o.stop(0.4);
+        strike(g, 0.9, 0.003, 0.32); o.connect(g); g.connect(oc.destination); o.start(0); o.stop(0.4);
       }),
       snare: render(0.3, (oc, noise) => {
         const n = noise(), bp = oc.createBiquadFilter(), g = oc.createGain();
-        bp.type = 'bandpass'; bp.frequency.value = 2200; bp.Q.value = 0.7; env(g, 0, 0.002, 0.5, 0.18); n.connect(bp); bp.connect(g); g.connect(oc.destination); n.start(0);
-        const o = oc.createOscillator(), g2 = oc.createGain(); o.type = 'triangle'; o.frequency.value = 190; env(g2, 0, 0.002, 0.4, 0.08); o.connect(g2); g2.connect(oc.destination); o.start(0); o.stop(0.3);
+        bp.type = 'bandpass'; bp.frequency.value = 2200; bp.Q.value = 0.7; strike(g, 0.5, 0.002, 0.18); n.connect(bp); bp.connect(g); g.connect(oc.destination); n.start(0);
+        const o = oc.createOscillator(), g2 = oc.createGain(); o.type = 'triangle'; o.frequency.value = 190; strike(g2, 0.4, 0.002, 0.08); o.connect(g2); g2.connect(oc.destination); o.start(0); o.stop(0.3);
       }),
       rim: render(0.08, (oc, noise) => {
-        const o = oc.createOscillator(), g = oc.createGain(); o.frequency.value = 1750; env(g, 0, 0.001, 0.5, 0.03); o.connect(g); g.connect(oc.destination); o.start(0); o.stop(0.08);
-        const n = noise(), bp = oc.createBiquadFilter(), g2 = oc.createGain(); bp.type = 'bandpass'; bp.frequency.value = 3500; bp.Q.value = 2; env(g2, 0, 0.001, 0.4, 0.02); n.connect(bp); bp.connect(g2); g2.connect(oc.destination); n.start(0);
+        const o = oc.createOscillator(), g = oc.createGain(); o.frequency.value = 1750; strike(g, 0.5, 0.001, 0.03); o.connect(g); g.connect(oc.destination); o.start(0); o.stop(0.08);
+        const n = noise(), bp = oc.createBiquadFilter(), g2 = oc.createGain(); bp.type = 'bandpass'; bp.frequency.value = 3500; bp.Q.value = 2; strike(g2, 0.4, 0.001, 0.02); n.connect(bp); bp.connect(g2); g2.connect(oc.destination); n.start(0);
       }),
       brush: render(0.45, (oc, noise) => {
         const n = noise(), bp = oc.createBiquadFilter(), g = oc.createGain();
         bp.type = 'bandpass'; bp.frequency.value = 3200; bp.Q.value = 0.5;
-        g.gain.setValueAtTime(0.0001, 0); g.gain.exponentialRampToValueAtTime(0.18, 0.08); g.gain.exponentialRampToValueAtTime(0.0001, 0.42);
+        strike(g, 0.18, 0.08, 0.34);
         n.connect(bp); bp.connect(g); g.connect(oc.destination); n.start(0);
       }),
       shaker: render(0.1, (oc, noise) => {
         const n = noise(), hp = oc.createBiquadFilter(), g = oc.createGain();
-        hp.type = 'highpass'; hp.frequency.value = 6000; g.gain.setValueAtTime(0.0001, 0); g.gain.exponentialRampToValueAtTime(0.25, 0.012); g.gain.exponentialRampToValueAtTime(0.0001, 0.08);
+        hp.type = 'highpass'; hp.frequency.value = 6000; strike(g, 0.25, 0.012, 0.068);
         n.connect(hp); hp.connect(g); g.connect(oc.destination); n.start(0);
       }),
-      clickHi: render(0.06, (oc) => { const o = oc.createOscillator(), g = oc.createGain(); o.frequency.value = 1900; env(g, 0, 0.001, 0.8, 0.04); o.connect(g); g.connect(oc.destination); o.start(0); o.stop(0.06); }),
-      clickLo: render(0.06, (oc) => { const o = oc.createOscillator(), g = oc.createGain(); o.frequency.value = 1250; env(g, 0, 0.001, 0.6, 0.035); o.connect(g); g.connect(oc.destination); o.start(0); o.stop(0.06); })
+      clickHi: render(0.06, (oc) => { const o = oc.createOscillator(), g = oc.createGain(); o.frequency.value = 1900; strike(g, 0.8, 0.001, 0.04); o.connect(g); g.connect(oc.destination); o.start(0); o.stop(0.06); }),
+      clickLo: render(0.06, (oc) => { const o = oc.createOscillator(), g = oc.createGain(); o.frequency.value = 1250; strike(g, 0.6, 0.001, 0.035); o.connect(g); g.connect(oc.destination); o.start(0); o.stop(0.06); })
     };
-    for (const [k, p] of Object.entries(jobs)) { try { SMP[k] = await p; } catch (e) { /* Si falla la síntesi d’un so, la resta continua disponible. */ } }
+    // Si falla la síntesi d’un so, la resta continua disponible.
+    const rendered = await Promise.allSettled(Object.values(jobs));
+    Object.keys(jobs).forEach((name, i) => {
+      if (rendered[i].status === 'fulfilled') SMP[name] = rendered[i].value;
+    });
   }
   function hit(name, t, gain, bus) {
     schedule(bus || 'drums', t, 0, at => drum(name, at, gain, bus));
   }
   function drum(name, t, gain, bus) {
-    if (!SMP[name] || !gen) return;
+    if (!SMP[name] || !inputs) return;
     const s = ctx.createBufferSource(); s.buffer = SMP[name];
     const g = ctx.createGain(); g.gain.value = gain;
-    s.connect(g); g.connect(gen[bus || 'drums']); s.start(Math.max(t, ctx.currentTime));
+    s.connect(g); g.connect(inputs[bus || 'drums']); s.start(Math.max(t, ctx.currentTime));
     return { cancel: () => s.stop() };
   }
   A.click = (t, accent, gain) => hit(accent ? 'clickHi' : 'clickLo', t, (gain ?? 1) * (accent ? 0.9 : 0.6), 'click');
@@ -160,7 +193,7 @@
         if (ctx.currentTime >= end) return;
         const next = Math.max(ctx.currentTime + 0.008, until);
         gain.cancelScheduledValues(Math.min(next, end));
-        gain.setTargetAtTime(0.0001, next, release);
+        gain.setTargetAtTime(floorGain, next, release);
         for (const o of nodes) o.stop(next + tail);
         end = next;
       }
@@ -173,10 +206,10 @@
     const o1 = ctx.createOscillator(); o1.type = 'triangle'; o1.frequency.value = f;
     const o2 = ctx.createOscillator(); o2.type = 'sine'; o2.frequency.value = f;
     const g2 = ctx.createGain(); g2.gain.value = 0.7;
-    o1.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g); g.connect(gen.bass);
+    o1.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g); g.connect(inputs.bass);
     const end = t + Math.max(0.12, dur);
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.55 * v, t + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.22 * v, Math.min(t + 0.35, end - 0.04)); g.gain.setTargetAtTime(0.0001, end - 0.03, 0.035);
+    attack(g.gain, t, 0.55 * v, 0.01);
+    g.gain.exponentialRampToValueAtTime(0.22 * v, Math.min(t + 0.35, end - 0.04)); g.gain.setTargetAtTime(floorGain, end - 0.03, 0.035);
     for (const o of [o1, o2]) { o.start(t); o.stop(end + 0.25); }
     return voice([o1, o2], g.gain, end - 0.03, 0.035, 0.25);
   }
@@ -186,11 +219,11 @@
     mg.gain.setValueAtTime(f * 1.6 * v, t); mg.gain.exponentialRampToValueAtTime(f * 0.08 + 1, t + 0.7);
     mod.connect(mg); mg.connect(car.frequency);
     const tine = ctx.createOscillator(), tg = ctx.createGain(); tine.frequency.value = f * 7.1;
-    tg.gain.setValueAtTime(0.03 * v, t); tg.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+    tg.gain.setValueAtTime(0.03 * v, t); tg.gain.exponentialRampToValueAtTime(floorGain, t + 0.12);
     const g = ctx.createGain(), end = t + Math.max(0.1, dur);
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16 * v, t + 0.006);
-    g.gain.exponentialRampToValueAtTime(0.05 * v, Math.min(t + 1.6, end - 0.01)); g.gain.setTargetAtTime(0.0001, end, 0.09);
-    car.connect(g); tine.connect(tg); tg.connect(g); g.connect(gen.keys);
+    attack(g.gain, t, 0.16 * v, 0.006);
+    g.gain.exponentialRampToValueAtTime(0.05 * v, Math.min(t + 1.6, end - 0.01)); g.gain.setTargetAtTime(floorGain, end, 0.09);
+    car.connect(g); tine.connect(tg); tg.connect(g); g.connect(inputs.keys);
     for (const o of [car, mod, tine]) { o.start(t); o.stop(end + 0.6); }
     return voice([car, mod, tine], g.gain, end, 0.09, 0.6);
   }
@@ -200,11 +233,10 @@
     for (const [ratio, peak, length] of [[1, 0.34, Math.min(dur, 1.8)], [4, 0.09, Math.min(dur, 0.12)]]) {
       const o = ctx.createOscillator(), g = ctx.createGain();
       o.frequency.value = mtof(m) * ratio;
-      o.connect(g); g.connect(gen.perm);
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(peak, t + 0.004);
+      o.connect(g); g.connect(inputs.perm);
+      attack(g.gain, t, peak, 0.004);
       g.gain.exponentialRampToValueAtTime(peak * 0.22, t + length * 0.7);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + length);
+      g.gain.exponentialRampToValueAtTime(floorGain, t + length);
       o.start(t); o.stop(t + length);
       nodes.push(o);
     }
@@ -213,12 +245,11 @@
   function pad(m, t, dur, v, preview) {
     const f = mtof(m), g = ctx.createGain(), lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400;
     const os = [-6, 6].map(dt => { const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = f; o.detune.value = dt; o.connect(lp); return o; });
-    lp.connect(g); g.connect(preview || gen.keys);
+    lp.connect(g); g.connect(preview || inputs.keys);
     const end = t + dur, release = preview ? 0.04 : 0.25;
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.06 * v, t + (preview ? 0.065 : 0.35));
+    attack(g.gain, t, 0.06 * v, preview ? 0.065 : 0.35);
     g.gain.setValueAtTime(0.06 * v, end - 0.05);
-    g.gain.setTargetAtTime(0.0001, end - 0.05, release);
+    g.gain.setTargetAtTime(floorGain, end - 0.05, release);
     for (const o of os) { o.start(t); o.stop(end + 6 * release); }
     return voice(os, g.gain, end - 0.05, release, 6 * release);
   }
@@ -288,31 +319,42 @@
   };
 
   // ---- Acompanyament ----
-  // Triem la disposició de les notes sense fonamental que minimitza el moviment de les veus.
-  function voicing(info, conc, prev) {
-    const tones = info.tones.map(x => x.semis);
-    const t9 = info.tens.find(x => x.deg === 9);
-    const t13 = info.tens.find(x => x.deg === 13);
-    let set = tones.filter(s => s !== 0);
-    if (info.q === '7' && t13) set = set.map(s => s === 7 ? t13.semis : s);
-    set.push(t9?.semis ?? 0);
-    // Ordena les notes abans de provar les inversions, també quan la 13a substitueix la 5a.
-    const pcs = [...new Set(set.map(s => (conc + s) % 12))].sort((a, b) => a - b);
-    let best = null, bestScore = Infinity;
-    for (let r = 0; r < pcs.length; r++) {
-      const rot = pcs.slice(r).concat(pcs.slice(0, r));
-      for (let lo = 48; lo < 60; lo++) {
-        if (lo % 12 !== rot[0]) continue;
-        const v = [lo]; for (let i = 1; i < rot.length; i++) { let n = v[i - 1] + 1; while (n % 12 !== rot[i]) n++; v.push(n); }
-        if (v[v.length - 1] > 74) continue;
-        let s = Math.abs((v[0] + v[v.length - 1]) / 2 - 60) * 0.6;
-        if (prev && prev.length === v.length) s += v.reduce((a, n, i) => a + Math.abs(n - prev[i]), 0);
-        if (s < bestScore) { bestScore = s; best = v; }
-      }
+  // El baix ja dona la fonamental. Al piano hi afegim la novena i, en un dominant
+  // sense alteracions, substituïm la cinquena per la tretzena.
+  function voicing(info, root, previous) {
+    const ninth = info.tens.find(note => note.deg === 9);
+    const thirteenth = info.q === '7' && info.tens.find(note => note.deg === 13);
+    const pitches = new Set([(root + (ninth?.semis ?? 0)) % 12]);
+    for (const tone of info.tones) {
+      if (tone.deg === 1) continue;
+      const voice = tone.deg === 5 && thirteenth ? thirteenth : tone;
+      pitches.add((root + voice.semis) % 12);
     }
-    return best || pcs.map(p => 48 + p);
+
+    // Per a cada possible nota inferior, les classes més greus pugen una octava.
+    // Les veus queden dins d’una octava, amb la primera entre do3 i si3.
+    const positions = Array.from(pitches, bottom => {
+      const notes = Array.from(pitches, pc => pc + (pc < bottom ? 60 : 48)).sort((a, b) => a - b);
+      const center = (notes[0] + notes.at(-1)) / 2;
+      const travel = previous?.length === notes.length
+        ? notes.reduce((sum, note, i) => sum + Math.abs(note - previous[i]), 0)
+        : 0;
+      return { notes, cost: travel + 0.6 * Math.abs(center - 60) };
+    });
+    // En cas d’empat, conservem la posició més greu.
+    positions.sort((a, b) => a.cost - b.cost || a.notes[0] - b.notes[0]);
+    return positions[0].notes;
   }
-  const nearest = (pc, ref, lo, hi) => { let best = null; for (let m = lo; m <= hi; m++) if (m % 12 === pc && (best === null || Math.abs(m - ref) < Math.abs(best - ref))) best = m; return best; };
+
+  function nearest(pc, reference, low, high) {
+    const first = Math.ceil((low - pc) / 12);
+    const last = Math.floor((high - pc) / 12);
+    if (first > last) return null;
+    // A mig camí entre dues octaves (sis semitons), preferim la inferior.
+    const octave = Math.ceil((reference - pc - 6) / 12);
+    return pc + 12 * Math.min(last, Math.max(first, octave));
+  }
+
   function walk(info, conc, nextConc, beats, prev) {
     const LO = 28, HI = 50;
     const start = nearest(conc, prev ?? 38, LO, HI);
@@ -455,18 +497,13 @@
   A.preview = async function (info, conc, ninth) {
     await A.ensure();
     const now = ctx.currentTime, t = now + 0.02, base = melodyBase(conc);
-    const old = gen.preview;
-    if (old) {
-      old.gain.setTargetAtTime(0, now, 0.005);
-      setTimeout(() => old.disconnect(), 60);
-    }
-    gen.preview = ctx.createGain();
-    gen.preview.connect(master);
+    if (inputs.preview) fadeOut([inputs.preview], now);
+    inputs.preview = gainInto(master);
     backing.gain.cancelScheduledValues(now);
     backing.gain.setTargetAtTime(0.22, now, 0.012);
     backing.gain.setTargetAtTime(1, t + 0.43, 0.055);
-    for (const tone of info.tones) pad(base + tone.semis, t, 0.45, 0.85, gen.preview);
-    if (ninth) pad(base + 12 + ninth.semis, t, 0.45, 0.85, gen.preview);
+    for (const tone of info.tones) pad(base + tone.semis, t, 0.45, 0.85, inputs.preview);
+    if (ninth) pad(base + 12 + ninth.semis, t, 0.45, 0.85, inputs.preview);
     A.previewUntil = t + 0.6 + A.outLat();
   };
   // Acord sostingut del nivell Fàcil.

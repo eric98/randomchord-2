@@ -80,7 +80,7 @@ RandomChord està escrit en HTML, CSS i JavaScript. S’executa al navegador sen
 | [Pràctica](js/app.js) | Prepara la roda, compara les notes tocades amb els graus esperats i actualitza la puntuació. |
 | [Acompanyament](js/audio.js) | Sintetitza els instruments amb Web Audio i programa les pulsacions. |
 | [Notació](js/notation.js) | Dibuixa el pentagrama en SVG. |
-| [Recursos visuals](assets/) | Inclou les imatges de la trompeta i les fonts locals Noto Sans i Noto Music amb la [llicència OFL](assets/OFL.txt). |
+| [Recursos visuals](assets/) | Inclou les imatges de la trompeta i les tipografies locals Noto Sans i Noto Music. |
 | [Repetició espaiada](js/srs.js) | Programa els repassos amb cinc caixes de Leitner i desa el progrés a `localStorage`. |
 
 ### Proves
@@ -98,3 +98,13 @@ Les proves simulen el navegador, el rellotge i els dispositius d’àudio. Per c
 RandomChord és una aplicació d’**Eric G.** que va néixer com a [projecte universitari](https://github.com/eric98/RandomChord) el 2024. El treball amb progressions també s’inspira en [JazzDojo](https://github.com/dudutorne/jazzdojo), d’Edu Torné.
 
 A [ANALISI.md](ANALISI.md) hi trobaràs l’evolució del prototip, els criteris musicals i el funcionament del repàs.
+
+## Llicències
+
+Copyright © 2026 Eric G.
+
+El codi, les proves i la documentació pròpia de RandomChord es distribueixen sota la [GNU General Public License, versió 3](LICENSE) (`GPL-3.0-only`). Pots utilitzar el programa, estudiar-lo, modificar-lo i redistribuir-lo, també amb finalitats comercials.
+
+Si distribueixes una versió modificada, conserva els avisos d’autoria i de llicència, indica els canvis i la data, i ofereix als destinataris el codi font corresponent sota la mateixa llicència. RandomChord es distribueix sense garantia.
+
+Les tipografies Noto Sans i Noto Music mantenen la [SIL Open Font License 1.1](assets/OFL.txt). Les dues imatges de la trompeta i la previsualització per compartir queden fora d’aquestes dues llicències. Consulta els [crèdits i avisos](THIRD_PARTY_NOTICES.md) per conèixer la procedència dels recursos.

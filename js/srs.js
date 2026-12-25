@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Eric G.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
 /* Repetició espaiada amb caixes de Leitner, dates de repàs i historial desat al navegador. */
 (function () {
   const DAY = 864e5;
