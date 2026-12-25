@@ -11,7 +11,7 @@ L’aplicació conserva el nom **RandomChord** i adapta el repàs als encerts i 
 | Observació del prototip | Decisió a l’aplicació |
 | --- | --- |
 | Quan es repetia un acord, el màxim de punts creixia sense acumular tots els encerts. | El percentatge d’encerts es calcula dividint el nombre total de notes encertades pel de notes demanades. |
-| Quan una fitxa canviava de caixa, també podia canviar l’acord anunciat. | La cua prepara els acords i les permutacions que es mostren a les files Actual i Següent. |
+| Quan una fitxa canviava de caixa, també podia canviar l’acord anunciat. | La franja de progressió i l’anticipació llegeixen els acords de la mateixa cua que l’acompanyament. |
 | L’última caixa era inabastable. Les fitxes es perdien en recarregar la pàgina. | El navegador desa la caixa de cada fitxa i la data del proper repàs. |
 | Un únic nom per semitò produïa grafies com la♭ en lloc de sol♯ en mi major. | La fonamental i el grau determinen la lletra. La distància en semitons determina l’alteració. |
 | El metrònom depenia d’un temporitzador de la interfície i algunes notes es tallaven. | Web Audio programa els sons amb antelació. La interfície segueix el rellotge de l’àudio. |
@@ -25,24 +25,27 @@ RandomChord ofereix tres maneres de practicar sobre una roda d’acords. L’apl
 | Mode | Què fa l’intèrpret | Què avalua l’aplicació |
 | --- | --- | --- |
 | Notes de l’acord | Toca els graus demanats en qualsevol ordre i octava. | Cada grau encertat compta una vegada. |
-| Permutacions | Toca els graus en l’ordre indicat. Pot seguir la marimba i el cursor. | Compta l’ordre dels graus dins de l’acord. El ritme de la marimba és orientatiu. |
+| Permutacions | Toca els graus en l’ordre indicat. Pot seguir la marimba, que toca a corxeres, i el cursor. | Compta l’ordre dels graus dins de l’acord. El ritme de la marimba és orientatiu. |
 | Escales per acords | Improvisa amb l’escala suggerida mentre sona l’acompanyament. | La improvisació és lliure i queda fora de la puntuació, l’historial i el repàs. |
 
 ### Lectura i ajuda
 
-A **Notes de l’acord**, si es demanen els graus 1, 3, 5 i 7 de Cmaj7, tocar do, mi, sol i un altre do dona tres encerts de quatre. Falta el si. El pentagrama mostra en gris clar les notes encertades. Tant en aquest mode com a **Permutacions**, els graus apareixen sense alteracions a les files **Actual** i **Següent**. El xifrat indica les tensions alterades demanades. Els encerts es marquen en verd i els percentatges i les caixes es consulten a **Progrés**.
+A **Notes de l’acord**, si es demanen els graus 1, 3, 5 i 7 de Cmaj7, tocar do, mi, sol i un altre do dona tres encerts de quatre. Falta el si. Tant en aquest mode com a **Permutacions**, els graus apareixen sense alteracions al costat del xifrat gran o a sota, segons l’orientació de la pantalla. El xifrat indica les tensions alterades demanades. Els encerts es marquen en verd i els percentatges i les caixes es consulten a **Progrés**.
 
-L’ajuda comença desactivada. El botó del pentagrama i la tecla **H** permeten activar-la o desactivar-la en qualsevol moment. El navegador recorda la tria. Amb l’ajuda activada es veuen l’acord complet i una escala suggerida.
+L’ajuda comença desactivada. El botó **Ajuda** i la tecla **H** permeten mostrar o amagar el pentagrama. El navegador recorda la tria. Amb l’ajuda activada es veuen l’acord complet, els encerts i una escala suggerida.
 
-A **Escales per acords**, cada fila mostra l’acord i l’escala que li correspon. L’aplicació tria l’escala quan prepara l’acord i la conserva quan passa de **Següent** a **Actual**. Amb l’ajuda activada, el pentagrama mostra en blanc les notes de l’acord i en gris la resta de l’escala. La bebop es llegeix en sentit descendent des de l’octava superior. Les altres escales comencen a la fonamental i pugen.
+A **Escales per acords**, el nom de l’escala ocupa el lloc dels graus. L’aplicació tria l’escala quan prepara l’acord i la conserva des de l’anticipació fins que sona. Amb l’ajuda activada, el pentagrama mostra en blanc les notes de l’acord i en gris la resta de l’escala. La bebop es llegeix en sentit descendent des de l’octava superior. Les altres escales comencen a la fonamental i pugen.
 
 En aquest mode, l’acompanyament canvia d’acord al ritme marcat. Es pot triar **Progressions**, **Cicle de quartes** o **Aleatori**. El nivell és **Normal**. Les opcions **Fàcil** i **Repetició espaiada** queden bloquejades. En entrar-hi, el micròfon s’apaga i s’amaga la franja d’escolta. En sortir-ne, es recupera l’estat anterior del micròfon.
 
 ### Durada i acompanyament
 
 - A **Normal**, el tempo marca la durada de cada pulsació. A 120 bpm, quatre temps duren dos segons.
-- La barra inferior permet triar el compàs, de 2/4 a 12/4, i l’agrupació dels temps. Cada acord dura un compàs, també a **Progressions**. El compàs d’entrada segueix els mateixos accents. En canviar el tempo, el so i els indicadors visuals s’ajusten a l’instant sense reiniciar la pulsació.
-- A **Configuració → Pràctica**, l’anticipació avança el xifrat gran, els graus o el nom de l’escala i el pentagrama un o dos temps abans del canvi, o des del primer temps del compàs. Es pot desactivar. Les files **Actual** i **Següent** es mantenen visibles i canvien alhora que l’acompanyament. La puntuació segueix l’acord que sona i la consulta de l’ajuda visual s’atribueix a l’acord del pentagrama.
+- La barra inferior permet triar el compàs, de 2/4 a 12/4, i l’agrupació dels temps. El compàs d’entrada segueix els mateixos accents. En canviar el tempo, el so i els indicadors visuals s’ajusten a l’instant sense reiniciar la pulsació.
+- A **Progressió personalitzada**, cada barra vertical separa dos compassos. En 4/4, a `Dm7 G7 | Cmaj7` les durades són 2, 2 i 4 temps. Sense barres, cada acord ocupa un compàs. La franja mostra quatre compassos per pàgina i reserva les caselles buides del final.
+- Si el nombre d’acords coincideix amb el de grups del compàs, cada acord ocupa un grup. En els altres casos, els temps es reparteixen tan uniformement com és possible i els primers acords reben els temps sobrants. Si hi ha més acords que temps, els que sobren passen al compàs següent.
+- Cada canvi d’acord inicia una permutació i una avaluació noves als modes amb puntuació. La bateria, el metrònom i els cercles mantenen la posició dins del compàs. La guia s’atura al canvi d’acord, encara que quedin graus per tocar.
+- A **Configuració → Pràctica**, l’anticipació avança el xifrat gran, els graus o el nom de l’escala i el pentagrama un o dos temps abans del canvi, o des del primer temps del compàs. Es pot desactivar. La franja superior marca en groc l’acord que sona. Quan el xifrat i els graus anticipats apareixen en lila, la barra de la guia desapareix encara que la marimba continuï tocant la permutació anterior. La puntuació segueix l’acord que sona i la consulta de l’ajuda visual s’atribueix a l’acord del pentagrama.
 - A **Fàcil**, l’acord es manté fins que s’han encertat tots els graus o se salta manualment. Els selectors de compàs i agrupació queden desactivats.
 
 L’aplicació sintetitza el baix, el piano, la bateria, el coixí i la marimba. El músic pot ajustar la mescla i triar swing, bossa nova, reggae, balada, acompanyament senzill, coixí o només clic. Per als instruments transpositors, les notes es mostren en l’afinació escrita i l’acompanyament sona en el to real.

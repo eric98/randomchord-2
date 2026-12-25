@@ -101,11 +101,10 @@
     'ii-V-i': [[2, 'm7b5'], [7, '7'], [0, 'mMaj7']],
     blues: [[0, '7'], [5, '7'], [0, '7'], [7, 'm7'], [0, '7'], [5, '7'], [5, '7'], [0, '7'], [9, '7'], [2, 'm7'], [7, '7'], [0, '7'], [9, '7'], [2, 'm7'], [7, '7']],
     rhythm: [[0, '6'], [9, 'm7'], [2, 'm7'], [7, '7'], [4, 'm7'], [9, '7'], [2, 'm7'], [7, '7'], [7, 'm7'], [0, '7'], [5, 'maj7'], [5, 'm7'], [4, 'm7'], [9, '7'], [2, 'm7'], [7, '7']],
-    'ii-V-down': [[2, 'm7'], [7, '7'], [0, 'm7'], [5, '7'], [10, 'm7'], [3, '7'], [8, 'maj7']],
     thirds: [[7, '7'], [0, 'maj7'], [3, '7'], [8, 'maj7'], [11, '7'], [4, 'maj7']],
     turnaround: [[0, 'maj7'], [9, '7'], [2, 'm7'], [7, '7'], [4, 'm7'], [9, '7'], [2, 'm7'], [7, '7']]
   };
-  const PROG_ORDER = ['ii-V-I', 'ii-V-i', 'blues', 'rhythm', 'turnaround', 'ii-V-down', 'thirds'];
+  const PROG_ORDER = ['ii-V-I', 'ii-V-i', 'blues', 'rhythm', 'turnaround', 'thirds'];
 
   // ---- Interpretació del xifrat introduït per l’usuari ----
   const SUFFIX = [
@@ -150,15 +149,25 @@
     }
     return null;
   }
-  // La durada és comuna a tota la roda. Les barres només separen els acords.
-  function parseProgression(text) {
-    const chords = [], bad = [];
-    for (const token of String(text || '').split(/[\s,|]+/).filter(Boolean)) {
-      const chord = parseChord(token);
-      if (chord) chords.push(chord);
-      else bad.push(token);
+  // Amb barres, els acords entre dues barres comparteixen compàs.
+  // Sense barres conservem les rodes antigues, amb un compàs per acord.
+  function parseProgression(text, beats = Infinity) {
+    const source = String(text || '').trim().replace(/^\{(.*)\}$/s, '$1');
+    const limit = Number.isInteger(beats) && beats > 0 ? beats : Infinity;
+    const bars = [], bad = [];
+    let overflow = false;
+    for (const part of source.split(source.includes('|') ? '|' : /[\s,]+/)) {
+      const bar = [];
+      for (const token of part.split(/[\s,]+/).filter(Boolean)) {
+        const chord = parseChord(token);
+        if (chord) bar.push(chord);
+        else bad.push(token);
+      }
+      // Si s'escurça el compàs, conservem tots els acords amb un mínim d'un temps.
+      if (bar.length > limit) overflow = true;
+      for (let i = 0; i < bar.length; i += limit) bars.push(bar.slice(i, i + limit));
     }
-    return { chords, bad };
+    return { bars, chords: bars.flat(), bad, overflow };
   }
 
   // Ordre de les fonamentals al mapa d’acords segons el cicle de quartes.

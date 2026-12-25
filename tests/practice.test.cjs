@@ -20,7 +20,10 @@ function setup(settings = {}, sampleRate = 48000, storage = new Map([['rc2.setti
       set textContent(value) { this.children = []; this.text = value; },
       get textContent() { return this.children.length ? this.children.map(c => c.textContent).join('') : this.text; },
       id: name, hidden: tag.includes(' hidden'), dataset: {}, classList: { add() {}, remove() {}, toggle() {} },
-      style: { setProperty(k, v) { this[k] = String(v); } }, setAttribute(k, v) { this[k] = v; }, addEventListener(k, fn) { this[k === 'close' ? 'onclose' : k] = fn; },
+      style: { setProperty(k, v) { this[k] = String(v); } },
+      getAttribute(k) { return this[k]; }, setAttribute(k, v) { this[k] = v; },
+      focus() { document.activeElement = this; },
+      addEventListener(k, fn) { this[k === 'close' ? 'onclose' : k] = fn; },
       showModal() { this.open = true; }, close() { this.open = false; this.onclose?.(); }
     });
   }
@@ -335,7 +338,7 @@ test('Prova del README amb Cmaj7 i roda personalitzada', async () => {
   assert.equal(ctx.SRS.history.sessions[0].notesHit, 4);
   set('advance', 'tempo');
   set('custom', 'Dm7 G7 | Cmaj7');
-  assert.deepEqual(Array.from(P.line, c => [c.pc, c.q, c.beats]), [[2, 'm7', 4], [7, '7', 4], [0, 'maj7', 4]]);
+  assert.deepEqual(Array.from(P.line, c => [c.pc, c.q, c.beats]), [[2, 'm7', 2], [7, '7', 2], [0, 'maj7', 4]]);
 });
 
 test('El volum general puja al 95 % una sola vegada i conserva la mescla personalitzada', () => {
@@ -368,50 +371,309 @@ test('El selector únic ofereix de 2 a 12 temps i l’acord canvia al temps corr
   }
 });
 
-test('La permutació gran anticipa exactament els graus de l’acord següent', async () => {
-  const { P, el, play, skip, set } = setup({ ...fixed, mode: 'perm', permDegs: [1, 3, 5, 7, 9, 11, 13] });
-  await play();
-  assert.ok(html.indexOf('id="targets"') < html.indexOf('id="next-perm"'));
-  assert.ok(html.indexOf('id="next-perm"') < html.indexOf('id="ear"'));
-  assert.equal(el('next-perm').hidden, false);
+const degrees = el => el('chord-guide').children.map(c => c.textContent);
+const hits = el => el('chord-guide').children.filter(c => c.className === 'hit').map(c => c.textContent);
+const currentSymbol = el => el('chart').innerHTML.match(/aria-current="step"><b[^>]*>(.+?)<\/b>/)[1];
+const chartCells = el => Array.from(el('chart').innerHTML.matchAll(/<div [^>]+>(.*?)<\/div>/g), m => m[1]);
+const chartRoots = el => chartCells(el).map(cell => Array.from(cell.matchAll(/class="r">([^<]+)</g), m => m[1]).join(''));
+const melody = { ...fixed, mode: 'perm', advance: 'tempo', countIn: false, bpm: 120, style: 'click', click: 'off' };
+
+test('La permutació anticipada conserva els set graus quan comença el nou compàs', async () => {
+  const { P, el, play, tick } = setup({ ...melody, permDegs: [1, 3, 5, 7, 9, 11, 13] });
+  assert.doesNotMatch(html, /id="(targets|next-perm)"/);
   const next = P.line[1];
-  const degrees = Array.from(el('next-perm').innerHTML.matchAll(/<span>([^<]+)<\/span>/g), m => m[1]);
-  assert.equal(degrees.length, 7);
-  skip();
+  await play(); tick(1200);
+  assert.equal(el('stage').dataset.preview, 'true');
+  const announced = degrees(el);
+  assert.equal(announced.length, 7);
+  assert.deepEqual(announced, Array.from(next.perm, t => String(t.deg)));
+  tick(1000);
   assert.equal(P.judge.ch, next);
-  assert.deepEqual(degrees, Array.from(P.judge.targets, t => String(t.deg)));
-  set('mode', 'arp');
-  assert.equal(el('next-perm').hidden, false);
-  assert.match(el('next-perm').innerHTML, /Següent/);
-  assert.match(el('targets').innerHTML, /Actual/);
+  assert.equal(el('stage').dataset.preview, 'false');
+  assert.deepEqual(degrees(el), announced);
+  assert.deepEqual(announced, Array.from(P.judge.targets, t => String(t.deg)));
 });
 
-test('Les dues files són estables i només es marquen els graus encertats en ordre', async () => {
-  const { P, el, set, play, onNote, skip } = setup({ ...fixed, mode: 'perm' });
+test('La progressió es manté estable i només es marquen els graus encertats en ordre', async () => {
+  const { P, el, set, play, onNote, skip } = setup({ ...fixed, mode: 'perm', source: 'prog',
+    prog: 'custom', custom: 'Cmaj7 A7 Dm7 G7', notation: 'letters' });
   await play();
-  assert.equal(el('ear').hidden, false);
-  const current = el('targets'), next = el('next-perm').innerHTML;
-  assert.match(current.innerHTML, /Actual/);
+  assert.equal(el('listening').hidden, false);
+  const chart = () => el('chart').innerHTML;
+  const start = chart();
+  assert.match(start, />C<.*>maj7<.*>A<.*>7<.*>D<.*>m7<.*>G<.*>7</);
   const [first, second] = P.judge.targets;
   onNote(60 + second.pc, 'midi');
-  assert.doesNotMatch(current.innerHTML, /class="hit"/);
+  assert.deepEqual(hits(el), []);
   onNote(60 + first.pc, 'midi');
-  const marked = current.innerHTML;
-  assert.ok(marked.includes('<span class="hit">' + first.deg + '</span>'));
   for (const hint of ['always', 'never']) {
     set('hints', hint);
-    assert.equal(current.innerHTML, marked);
-    assert.equal(el('next-perm').innerHTML, next);
+    assert.deepEqual(hits(el), [String(first.deg)]);
+    assert.equal(chart(), start);
+    assert.equal(el('hints').hidden, hint === 'never');
   }
   onNote(60 + second.pc, 'midi');
-  assert.equal(current.innerHTML.match(/class="hit"/g).length, 2);
-  skip();
-  assert.equal(current.innerHTML, next.replace('Següent', 'Actual'));
+  assert.equal(hits(el).length, 2);
+  for (const root of 'CADGC') {
+    assert.match(currentSymbol(el), new RegExp('>' + root + '<'));
+    assert.equal(chart().replace(' aria-current="step"', ''), start.replace(' aria-current="step"', ''));
+    skip();
+    assert.deepEqual(hits(el), []);
+  }
   set('mode', 'arp');
   assert.equal(el('perm-voice').hidden, true);
 });
 
-const melody = { ...fixed, mode: 'perm', advance: 'tempo', countIn: false, bpm: 120, style: 'click', click: 'off' };
+test('El mode i l’interruptor de la guia només es trien a la pantalla de pràctica', () => {
+  const { el, S } = setup(fixed);
+  assert.doesNotMatch(html, /id="(f-mode|voice-settings|guide-setting|perm-rhythm|voice-free)"/);
+  assert.equal(el('perm-voice').hidden, true);
+  el('quick-mode').onchange({ target: { value: 'perm' } });
+  assert.equal(S.mode, 'perm');
+  assert.equal(el('perm-voice').hidden, false);
+  el('perm-enabled').change({ target: { checked: false } });
+  assert.equal(S.permVoice, false);
+  el('b-session').onclick();
+  assert.equal(el('panel').open, true);
+  assert.equal(el('degs-wrap').hidden, false);
+  el('b-close-panel').onclick();
+  assert.equal(el('panel').open, false);
+  el('quick-mode').onchange({ target: { value: 'scale' } });
+  assert.equal(el('quick-mode').value, 'scale');
+  assert.equal(el('listening').hidden, true);
+  assert.equal(el('perm-voice').hidden, true);
+  el('quick-mode').onchange({ target: { value: 'perm' } });
+  assert.equal(el('perm-enabled').checked, false);
+  el('perm-enabled').change({ target: { checked: true } });
+  assert.equal(S.permVoice, true);
+});
+
+test('Esc tanca el menú o el lliscador de tempo sense interrompre la pràctica', async () => {
+  const { ctx, el, play, P, tick } = setup(melody);
+  const escape = () => ctx.document.keydown({ key: 'Escape', target: { closest: () => null } });
+  await play(); tick(200);
+  const first = P.judge;
+  for (const id of ['nav-toggle', 'b-tempo']) {
+    el(id).onclick();
+    assert.equal(el(id)['aria-expanded'], 'true');
+    if (id === 'b-tempo') {
+      assert.equal(el('tempo-adjust').hidden, false);
+      assert.equal(ctx.document.activeElement, el('bpm-slider'));
+    }
+    escape();
+    assert.equal(el(id)['aria-expanded'], 'false');
+    assert.equal(ctx.document.activeElement, el(id));
+    assert.equal(el('tempo-adjust').hidden, true);
+    assert.equal(P.judge, first);
+    assert.ok(P.playing && !P.paused);
+  }
+  escape();
+  assert.equal(P.playing, false);
+});
+
+test('La franja sempre comença a l’esquerra i deixa les caselles sobrants en blanc', () => {
+  const { P, el, skip } = setup({ ...melody, source: 'prog', prog: 'custom', custom: 'Cmaj7 A7 Dm7 G7 Fmaj7 Em7' });
+  for (const [step, root] of [...'CADGFECAD'].entries()) {
+    const index = step % 6;
+    assert.deepEqual(chartRoots(el), index < 4 ? ['C', 'A', 'D', 'G'] : ['F', 'E', '', '']);
+    assert.equal(chartCells(el).findIndex(cell => cell.includes('aria-current')), index % 4);
+    assert.equal(el('chart').innerHTML.match(/aria-current="step"/g).length, 1);
+    assert.match(currentSymbol(el), new RegExp('>' + root + '<'));
+    const next = P.line[1];
+    skip();
+    assert.equal(P.judge.ch, next);
+  }
+});
+
+const sharedBars = { ...melody, source: 'prog', prog: 'custom', custom: 'Dm7 G7 | Cmaj7 | Cm7 F7 | Bbmaj7' };
+
+test('La cadena per tons desapareix del selector i una preferència antiga recupera el ii–V–I', () => {
+  const { ctx, el, S, P, storage } = setup({ ...sharedBars, v: 8, prog: 'ii-V-down' });
+  assert.equal(S.prog, 'ii-V-I');
+  assert.equal(JSON.parse(storage.get('rc2.settings')).prog, S.prog);
+  assert.equal(ctx.Theory.PROGS['ii-V-down'], undefined);
+  assert.doesNotMatch(el('f-prog').innerHTML, /ii-V-down|Cadena/);
+  assert.deepEqual(Array.from(P.line, c => c.pc), [2, 7, 0]);
+  assert.deepEqual(chartRoots(el), ['D', 'G', 'C', '']);
+});
+
+test('El cicle per trítons deixa dues caselles buides i canvia de tonalitat en tornar a l’esquerra', () => {
+  const { el, skip, P } = setup({ ...sharedBars, prog: 'thirds', keyMode: 'cycle' });
+  for (let i = 0; i < 12; i++) {
+    const index = i % 6;
+    assert.equal(P.judge.ch.key, i < 6 ? 0 : 5);
+    assert.equal(chartCells(el).findIndex(cell => cell.includes('aria-current')), index % 4);
+    assert.equal(chartCells(el).filter(Boolean).length, index < 4 ? 4 : 2);
+    assert.match(currentSymbol(el), new RegExp('>' + P.judge.ch.info.rootName + '<'));
+    skip();
+  }
+});
+
+test('Les barres delimiten compassos i les rodes sense barres conserven un compàs per acord', () => {
+  const { ctx, el, P, set } = setup(sharedBars);
+  const parse = ctx.Theory.parseProgression;
+  for (const text of [sharedBars.custom, '{' + sharedBars.custom + '}', '| Dm7 G7 || Cmaj7 | Cm7 F7 | Bbmaj7 |']) {
+    const r = parse(text);
+    assert.deepEqual(Array.from(r.bars, bar => bar.length), [2, 1, 2, 1]);
+    assert.deepEqual(Array.from(r.chords, c => c.pc), [2, 7, 0, 0, 5, 10]);
+    assert.equal(r.bad.length, 0);
+  }
+  assert.deepEqual(Array.from(parse('Dm7, G7 Cmaj7').bars, bar => bar.length), [1, 1, 1]);
+  assert.deepEqual(Array.from(parse('Dm7 G7 | desconegut Cmaj7').bad), ['desconegut']);
+  set('custom', 'Dm7 G7 Cmaj7 | A7');
+  el('s-beats').onchange({ target: { value: '2' } });
+  assert.deepEqual(chartRoots(el), ['DG', 'C', 'A', '']);
+  assert.match(el('custom-status').textContent, /2\/4/);
+  assert.deepEqual(Array.from(P.line.slice(0, 3), c => c.beats), [1, 1, 2]);
+  set('beats', 4);
+  assert.deepEqual(chartRoots(el), ['DGC', 'A', '', '']);
+  assert.deepEqual(Array.from(P.line.slice(0, 3), c => c.beats), [2, 1, 1]);
+});
+
+test('En quatre compassos amb sis acords, groc, baix, guia i avaluació canvien junts sense reiniciar el clic', async () => {
+  const { ctx, el, play, P, tick, onNote, sounds } = setup({ ...sharedBars, style: 'simple', click: 'always', anticipation: 'off' });
+  const drums = [], clicks = [], changes = [], A = ctx.AudioEngine;
+  const schedule = A.scheduleChord;
+  A.scheduleChord = (...args) => {
+    const [, , root, , beats, t, , groups] = args;
+    changes.push([root, beats, Math.round(t * 1000), Array.from(groups)]);
+    schedule(...args);
+  };
+  A.scheduleDrums = (...args) => drums.push(args);
+  A.click = (...args) => clicks.push(args);
+  await play();
+  for (let b = 0; b < 17; b++) {
+    tick(b ? 500 : 200);
+    const ch = P.judge.ch;
+    assert.equal(ch.barOffset + P.beat, b % 4);
+    assert.equal(ch.barBeats, 4);
+    assert.equal(el('beats').innerHTML.match(/<i /g).length, 4);
+    assert.equal(el('beats').innerHTML.split('now')[0].match(/<i /g).length, b % 4 + 1);
+    assert.deepEqual(chartRoots(el), ['DG', 'C', 'CF', 'B']);
+    assert.equal(chartCells(el).findIndex(cell => cell.includes('aria-current')), Math.floor(b / 4) % 4);
+    assert.equal(el('chart').innerHTML.match(/aria-current="step"/g).length, 1);
+    assert.match(currentSymbol(el), new RegExp('>' + ch.info.rootName + '<'));
+    if (!P.beat) {
+      assert.equal(P.judge.hit.size, 0);
+      assert.equal(P.judge.events.length, 4);
+      assert.equal(P.judge.events[0].start, P.judge.tStart);
+      for (const note of P.judge.targets) onNote(60 + note.pc, 'midi');
+    }
+  }
+  assert.deepEqual(changes, [[2, 2, 150, [2]], [7, 2, 1150, [2]], [0, 4, 2150, [4]],
+    [0, 2, 4150, [2]], [5, 2, 5150, [2]], [10, 4, 6150, [4]], [2, 2, 8150, [2]]]);
+  // L'estil senzill també toca la quinta al tercer temps dels acords de quatre temps.
+  const bass = sounds.filter(s => s.type === 'triangle');
+  assert.deepEqual(bass.map(s => Math.round(s.t * 1000)), [150, 1150, 2150, 3150, 4150, 5150, 6150, 7150, 8150]);
+  assert.deepEqual(bass.map(s => Math.round(69 + 12 * Math.log2(s.f / 440)) % 12), [2, 7, 0, 7, 0, 5, 10, 5, 2]);
+  assert.deepEqual(drums.map(d => d[3]), Array.from({ length: 17 }, (_, i) => i % 4));
+  assert.deepEqual(drums.map(d => d[6]), Array.from({ length: 17 }, (_, i) => Math.floor(i / 4) % 2 === 1));
+  assert.deepEqual(clicks.flatMap(([, accent], i) => accent ? [i] : []), [0, 4, 8, 12, 16]);
+  tick(150);
+  assert.equal(P.sess.pass, 6);
+  assert.equal(P.sess.notesHit, 24);
+});
+
+test('El 5/4 reparteix els acords segons l’agrupació i manté el compàs en curs fins a la barra', async () => {
+  const { P, set, play, tick, ctx } = setup({ ...sharedBars, custom: 'Dm7 G7 | Cm7 F7', beats: 5, countIn: true, click: 'always' });
+  const clicks = [];
+  ctx.AudioEngine.click = (_, accent) => clicks.push(accent);
+  await play(); tick(2750);
+  assert.equal(P.judge.ch.beats, 3);
+  set('group', '2+3');
+  assert.deepEqual(Array.from(P.line.slice(0, 4), c => c.beats), [3, 2, 2, 3]);
+  tick(1500);
+  assert.equal(P.judge.ch.pc, 7);
+  assert.equal(P.judge.ch.barOffset, 3);
+  tick(1000);
+  assert.equal(P.judge.ch.pc, 0);
+  assert.equal(P.judge.ch.beats, 2);
+  set('beats', 4);
+  tick(1000);
+  assert.equal(P.judge.ch.pc, 5);
+  assert.equal(P.judge.ch.barBeats, 5);
+  assert.equal(P.judge.ch.beats, 3);
+  tick(1500);
+  assert.equal(P.judge.ch.barBeats, 4);
+  assert.equal(P.judge.ch.beats, 2);
+  assert.deepEqual(clicks.flatMap((strong, i) => strong ? [i] : []), [0, 3, 5, 8, 10, 12, 15]);
+});
+
+test('Els acords d’un temps no deixen atacs de baix fora del seu tram', async () => {
+  for (const style of ['bossa', 'reggae', 'swing']) {
+    const { P, play, tick, sounds } = setup({ ...sharedBars, style, custom: 'Cmaj7 A7 Dm7 G7 | Cmaj7' });
+    await play(); tick(200);
+    assert.equal(P.judge.events.length, 2);
+    tick(1600);
+    assert.deepEqual(sounds.filter(n => n.type === 'triangle').map(n => Math.round(n.t * 1000)), [150, 650, 1150, 1650]);
+    assert.equal(P.judge.ch.pc, 7);
+    assert.equal(P.judge.ch.barOffset, 3);
+  }
+});
+
+test('Una nota detectada tard al mig del compàs puntua per a la permutació que acabava de sonar', async () => {
+  const { P, play, tick, onNote, el } = setup({ ...sharedBars, anticipation: 'off' });
+  await play(); tick(200);
+  const first = P.judge;
+  for (const tone of first.targets.slice(0, -1)) onNote(60 + tone.pc, 'midi');
+  tick(1000);
+  assert.equal(P.judge.ch.pc, 7);
+  onNote(60 + first.targets.at(-1).pc, 'mic', 0.06);
+  assert.equal(first.done, true);
+  assert.equal(P.judge.hit.size, 0);
+  assert.deepEqual(hits(el), []);
+  tick(100);
+  assert.equal(P.sess.pass, 1);
+});
+
+test('Canviar el tempo durant l’anticipació manté l’escala i la posició del segon acord del compàs', async () => {
+  const { P, play, el, tick, ctx } = setup({ ...sharedBars, mode: 'scale', anticipation: '1' });
+  await play(); tick(1050);
+  const next = P.line[1];
+  assert.match(currentSymbol(el), />D</);
+  assert.match(el('chord').innerHTML, />G</);
+  const scale = el('chord-guide').textContent;
+  el('bpm-slider').oninput({ target: { value: '60' } });
+  tick(160);
+  assert.equal(P.judge.ch.pc, 2);
+  tick(90);
+  assert.equal(P.judge.ch, next);
+  assert.equal(P.judge.ch.barOffset, 2);
+  assert.equal(el('chord-guide').textContent, scale);
+  assert.equal(scale, ctx.I18N.ca['sc.' + next.info.scaleId]);
+  assert.match(currentSymbol(el), />G</);
+  tick(2000);
+  assert.equal(P.judge.ch.pc, 0);
+  assert.equal(P.sess.n, 0);
+});
+
+test('La barra s’amaga durant tota l’anticipació sense tallar la guia ni canviar el ritme', async () => {
+  for (const permDegs of [[1, 3, 5, 7], [1, 3, 5, 7, 9, 11, 13]]) {
+    const { P, el, play, tick, sounds } = setup({ ...melody, source: 'prog', prog: 'custom',
+      custom: 'Cmaj7 A7 Dm7 G7', permDegs });
+    const guide = el('chord-guide');
+    await play(); tick(200);
+    const first = P.judge;
+    assert.equal(guide.dataset.step, '0');
+    tick(900);
+    assert.equal(guide.dataset.step, '3');
+    tick(100);
+    assert.equal(el('stage').dataset.preview, 'true');
+    assert.match(currentSymbol(el), />C</);
+    assert.match(el('chord').innerHTML, />A</);
+    assert.equal(guide.dataset.step, undefined);
+    assert.deepEqual(degrees(el), Array.from(P.line[1].perm, t => String(t.deg)));
+    tick(500);
+    assert.equal(P.judge, first);
+    assert.equal(guide.dataset.step, undefined);
+    assert.deepEqual(starts(sounds), permDegs.map((_, i) => 150 + 250 * i));
+    tick(500);
+    assert.match(currentSymbol(el), />A</);
+    assert.equal(el('stage').dataset.preview, 'false');
+    assert.equal(guide.dataset.step, '0');
+  }
+});
+
 // Amb el clic apagat només sonen la fonamental i el parcial agut de cada cop de marimba.
 const fundamentals = sounds => sounds.filter((_, i) => i % 2 === 0);
 const starts = sounds => fundamentals(sounds).map(note => Math.round(note.t * 1000));
@@ -422,9 +684,8 @@ test('Els dos modes comparteixen graus i es recuperen els ajustos antics', () =>
     assert.equal(S.mode, 'arp');
     assert.deepEqual(Array.from(S.permDegs), [1, 3, 5, 7]);
     ctx.location.hash = '#progres'; ctx.hashchange();
-    for (const id of ['f-mode', 'g-mode']) {
-      assert.deepEqual(Array.from(el(id).innerHTML.matchAll(/data-v="([^"]+)"/g), m => m[1]), id === 'g-mode' ? ['arp', 'perm'] : ['arp', 'perm', 'scale']);
-    }
+    assert.deepEqual(Array.from(el('quick-mode').innerHTML.matchAll(/value="([^"]+)"/g), m => m[1]), ['arp', 'perm', 'scale']);
+    assert.deepEqual(Array.from(el('g-mode').innerHTML.matchAll(/data-v="([^"]+)"/g), m => m[1]), ['arp', 'perm']);
   }
   const { P, set, el, storage } = setup({ ...fixed, permDegs: [3, 7], v: 4 });
   assert.deepEqual(Array.from(P.judge.targets, x => x.deg), [3, 7]);
@@ -442,37 +703,37 @@ test('Els dos modes comparteixen graus i es recuperen els ajustos antics', () =>
   assert.equal(setup(JSON.parse(storage.get('rc2.settings'))).P.judge.targets.length, 5);
 });
 
-test('El cursor segueix els atacs i les durades de la marimba amb la latència de sortida', async () => {
-  const { play, tick, ctx, el, sounds, P, onNote } = setup({ ...melody, permRhythm: [4, 16, 8, 8] });
+test('El cursor segueix les corxeres de la marimba amb la latència de sortida', async () => {
+  const { play, tick, ctx, el, sounds, P, onNote } = setup({ ...melody, anticipation: 'off' });
   await play();
   ctx.AudioEngine.ctx().outputLatency = 0.05;
-  const row = el('targets');
+  const row = el('chord-guide');
   tick(180);
   assert.equal(row.dataset.step, undefined);
   tick(44);
-  assert.deepEqual(Array.from(P.judge.events, e => Math.round(e.start * 1000)), [150, 650, 775, 1025]);
+  assert.deepEqual(Array.from(P.judge.events, e => Math.round(e.start * 1000)), [150, 400, 650, 900]);
   assert.equal(row.dataset.step, '0');
-  assert.ok(Math.abs(+row.style['--cursor'] - 0.048) < 0.001);
-  tick(240);
+  assert.ok(Math.abs(+row.style['--cursor'] - (224 - 150 - 50) / 250) < 0.001);
+  tick(144);
   assert.ok(+row.style['--cursor'] > 0.5);
-  tick(256);
+  tick(96);
   assert.equal(row.dataset.step, '1');
   onNote(60 + P.judge.targets[1].pc, 'midi');
   assert.equal(P.judge.hit.size, 0);
   onNote(60 + P.judge.targets[0].pc, 'midi');
   assert.equal(P.judge.hit.size, 1);
-  tick(130);
+  tick(256);
   assert.equal(row.dataset.step, '2');
   tick(250);
   assert.equal(row.dataset.step, '3');
   tick(250);
-  assert.deepEqual(starts(sounds), [150, 650, 775, 1025]);
+  assert.deepEqual(starts(sounds), [150, 400, 650, 900]);
   assert.equal(row.dataset.step, undefined);
 });
 
 test('Amb marimba i sense, cal respectar l’ordre però es pot avançar o endarrerir cada nota', async () => {
   for (const permVoice of [true, false]) {
-    const { P, play, tick, onNote, stop } = setup({ ...melody, permVoice, permRhythm: [2, 8, 8, 4] });
+    const { P, play, tick, onNote, stop } = setup({ ...melody, permVoice });
     await play();
     const notes = Array.from(P.judge.targets, x => 60 + x.pc);
     tick(149); onNote(notes[0], 'midi');
@@ -497,7 +758,7 @@ test('Amb marimba i sense, cal respectar l’ordre però es pot avançar o endar
 });
 
 test('El micròfon en si bemoll accepta una nota al segon temps i compensa la detecció tardana', async () => {
-  const { P, ctx, play, tick, el } = setup({ ...melody, instr: 'Bb', permRhythm: [2, 8, 8, 4] });
+  const { P, ctx, play, tick, el } = setup({ ...melody, instr: 'Bb' });
   await el('b-mic').onclick();
   await play();
   const [a, b] = P.judge.targets;
@@ -505,59 +766,62 @@ test('El micròfon en si bemoll accepta una nota al segon temps i compensa la de
   ctx.frequency = ctx.AudioEngine.mtof(58 + a.pc);
   tick(120);
   assert.equal(P.judge.hit.has(a.label), true);
-  assert.match(el('targets').innerHTML, /class="hit"/);
-  ctx.frequency = 0; tick(340); // segon requadre fins als 1400 ms
+  assert.deepEqual(hits(el), [String(a.deg)]);
+  ctx.frequency = 0; tick(340); // La segona nota arriba durant l’anticipació.
   ctx.frequency = ctx.AudioEngine.mtof(58 + b.pc);
   tick(120);
-  assert.equal(el('targets').dataset.step, '2');
+  assert.equal(el('stage').dataset.preview, 'true');
+  assert.equal(el('chord-guide').dataset.step, undefined);
   assert.equal(P.judge.hit.has(b.label), true);
   await el('b-mic').onclick();
 });
 
 test('Tots els graus puntuen encara que la marimba es talli, fins i tot al límit de l’acord', async () => {
-  const { P, play, tick, el, onNote, set } = setup({ ...melody, beats: 2, permRhythm: [4, 4, 4, 4] });
-  assert.doesNotMatch(el('targets').innerHTML, /omitted/);
+  const { P, play, tick, el, onNote, set } = setup({ ...melody, beats: 2, permDegs: [1, 3, 5, 7, 9, 11, 13] });
+  assert.ok(el('chord-guide').children.every(c => c.className !== 'omitted'));
+  assert.equal(degrees(el).length, P.judge.targets.length);
   await play(); tick(160);
   const first = P.judge;
-  assert.equal(first.events.length, 2);
-  assert.equal(first.targets.length, 4);
-  for (const tone of first.targets.slice(0, 3)) onNote(60 + tone.pc, 'midi');
+  assert.equal(first.events.length, 4);
+  assert.equal(first.targets.length, 7);
+  for (const tone of first.targets.slice(0, -1)) onNote(60 + tone.pc, 'midi');
   set('permDegs', [3, 5, 7]);
   assert.equal(P.judge, first);
   tick(1040);
-  onNote(60 + first.targets[3].pc, 'mic', 0.06); // inici a 1140 ms, canvi a 1150 ms
+  onNote(60 + first.targets.at(-1).pc, 'mic', 0.06); // inici a 1140 ms, canvi a 1150 ms
   assert.ok(first.done);
   assert.equal(P.judge.hit.size, 0);
   tick(120);
   assert.equal(P.sess.pass, 1);
-  assert.equal(P.sess.notesTotal, 4);
+  assert.equal(P.sess.notesTotal, 7);
 });
 
 test('El cursor respecta el Swing, la pausa i la represa', async () => {
   const { P, play, tick, el, onNote } = setup({ ...melody, style: 'swing' });
   await play(); tick(420);
-  assert.equal(el('targets').dataset.step, '0');
+  assert.equal(el('chord-guide').dataset.step, '0');
   onNote(60 + P.judge.targets[0].pc, 'midi');
   tick(85);
-  assert.equal(el('targets').dataset.step, '1');
+  assert.equal(el('chord-guide').dataset.step, '1');
   onNote(60 + P.judge.targets[1].pc, 'midi');
   assert.equal(P.judge.hit.size, 2);
   el('b-play').onclick();
-  assert.equal(el('targets').dataset.step, undefined);
+  assert.equal(el('chord-guide').dataset.step, undefined);
   tick(300);
   await play(); tick(200);
-  assert.equal(el('targets').dataset.step, '0');
+  assert.equal(el('chord-guide').dataset.step, '0');
   assert.equal(P.judge.hit.size, 0);
 });
 
 test('Sense marimba cal seguir l’ordre però tots els graus caben i puntuen durant tot l’acord', async () => {
-  const { P, play, tick, el, onNote, sounds } = setup({ ...melody, permVoice: false, permRhythm: [1, 1, 1, 1] });
+  const { P, play, tick, el, onNote, sounds } = setup({ ...melody, permVoice: false });
   await play(); tick(250);
   const notes = Array.from(P.judge.targets, x => x.pc + 60);
   assert.equal(notes.length, 4);
   assert.equal(sounds.length, 0);
-  assert.equal(el('targets').dataset.step, undefined);
-  assert.doesNotMatch(el('targets').innerHTML + el('next-perm').innerHTML, /omitted/);
+  assert.equal(el('chord-guide').dataset.step, undefined);
+  assert.ok(el('chord-guide').children.every(c => c.className !== 'omitted'));
+  assert.equal(degrees(el).length, P.judge.targets.length);
   onNote(notes[1], 'midi');
   assert.equal(P.judge.hit.size, 0);
   tick(1520);
@@ -569,15 +833,17 @@ test('Sense marimba cal seguir l’ordre però tots els graus caben i puntuen du
 });
 
 test('Desmarcar la marimba a mig acord treu el cursor, conserva els encerts i manté l’ordre', async () => {
-  const { P, play, tick, el, onNote } = setup({ ...melody, beats: 2, permRhythm: [4, 4, 4, 4] });
+  const { P, play, tick, el, onNote } = setup({ ...melody, beats: 2, anticipation: 'off' });
   await play(); tick(750);
+  assert.equal(el('chord-guide').dataset.step, '2');
   const notes = Array.from(P.judge.ch.perm, x => x.pc + 60);
   onNote(notes[0], 'midi');
   assert.equal(P.judge.hit.size, 1);
   el('perm-enabled').change({ target: { checked: false } });
-  assert.equal(el('targets').dataset.step, undefined);
+  assert.equal(el('chord-guide').dataset.step, undefined);
   assert.equal(P.judge.targets.length, 4);
-  assert.doesNotMatch(el('targets').innerHTML + el('next-perm').innerHTML, /omitted/);
+  assert.ok(el('chord-guide').children.every(c => c.className !== 'omitted'));
+  assert.equal(degrees(el).length, P.judge.targets.length);
   for (const i of [1, 2, 3]) onNote(notes[i], 'midi');
   assert.equal(P.judge.hit.size, 4);
   tick(600);
@@ -587,7 +853,6 @@ test('Desmarcar la marimba a mig acord treu el cursor, conserva els encerts i ma
 test('La marimba toca la permutació en corxeres, transposada, i no dona punts', async () => {
   const { P, el, play, tick, sounds, ctx } = setup({ ...melody, instr: 'Bb' });
   assert.equal(el('perm-enabled').checked, true);
-  assert.equal(el('perm-rhythm').innerHTML.match(/value="8" selected/g).length, 4);
   await play(); tick(1000);
   assert.deepEqual(starts(sounds), [150, 400, 650, 900]);
   function frequencies(tones) {
@@ -602,21 +867,21 @@ test('La marimba toca la permutació en corxeres, transposada, i no dona punts',
   assert.equal(P.judge.hintAt, null);
 });
 
-test('El ritme per posició es desa i es talla just al canvi d’acord', async () => {
-  const { el, storage, set } = setup({ ...melody, beats: 2 });
-  for (const [position, value] of ['4', '16', '2'].entries()) {
-    el('perm-rhythm').change({ target: { dataset: { position }, value } });
-  }
-  set('permDegs', [1, 3]);
-  set('permDegs', [1, 3, 5, 7]);
-  assert.equal(el('perm-rhythm').innerHTML.match(/<select/g).length, 4);
-  const { play, tick, sounds, S } = setup(JSON.parse(storage.get('rc2.settings')));
-  assert.deepEqual(Array.from(S.permRhythm.slice(0, 4)), [4, 16, 2, 8]);
-  await play(); tick(800);
-  assert.deepEqual(starts(sounds), [150, 650, 775]);
+test('La migració de la versió 8 descarta les durades antigues i la guia torna a tocar corxeres', async () => {
+  const permDegs = [1, 3, 5, 7, 9, 11, 13];
+  const { S, storage, play, tick, sounds, P } = setup({ ...melody, v: 8, beats: 2, permDegs,
+    permRhythm: [4, 16, 2, 1, 8, 8, 16], vol: { perm: 0.35 } });
+  assert.equal('permRhythm' in S, false);
+  const saved = JSON.parse(storage.get('rc2.settings'));
+  assert.equal('permRhythm' in saved, false);
+  assert.deepEqual(saved.permDegs, permDegs);
+  assert.equal(saved.vol.perm, 0.35);
+  await play(); tick(1000);
+  assert.deepEqual(starts(sounds), [150, 400, 650, 900]);
+  assert.equal(P.judge.events.at(-1).end, 1.15);
   assert.equal(fundamentals(sounds).at(-1).end, 1.15);
   tick(1000);
-  assert.deepEqual(starts(sounds).slice(3), [1150, 1650, 1775]);
+  assert.deepEqual(starts(sounds).slice(4), [1150, 1400, 1650, 1900]);
 });
 
 test('La marimba es pot silenciar, respecta l’entrada i només sona en permutacions', async () => {
@@ -626,7 +891,7 @@ test('La marimba es pot silenciar, respecta l’entrada i només sona en permuta
   tick(400);
   assert.equal(starts(sounds)[0], 2150);
   el('perm-enabled').change({ target: { checked: false } });
-  assert.equal(el('perm-rhythm').hidden, true);
+  assert.equal(el('perm-enabled').checked, false);
   tick(2000);
   assert.deepEqual(starts(sounds), [2150]);
   const muted = setup(JSON.parse(storage.get('rc2.settings')));
@@ -642,7 +907,7 @@ test('Al teu ritme toca la sèrie sencera i el swing desplaça el contratemps', 
   assert.deepEqual(starts(sounds), [30, 280, 530, 780, 1030]);
   const swing = setup({ ...melody, style: 'swing' });
   await swing.ctx.AudioEngine.ensure();
-  const events = swing.ctx.AudioEngine.permutationTiming(4, [8, 8, 8, 8], 'swing', 0, 0.5, 4);
+  const events = swing.ctx.AudioEngine.permutationTiming(4, 'swing', 0, 0.5, 4);
   swing.ctx.AudioEngine.schedulePermutation(0, [0, 4, 7, 11], events);
   assert.deepEqual(starts(swing.sounds), [0, 330, 500, 830]);
 });
@@ -658,7 +923,7 @@ test('El botó i la tecla H actualitzen l’ajuda del mateix acord sense esborra
   assert.match(el('hint-action').textContent, /Mostra/);
   assert.equal(el('staff').innerHTML.match(/<ellipse/g).length, 1);
   assert.match(el('scale').innerHTML, /Prem H/);
-  assert.doesNotMatch(el('targets').innerHTML, /[?]/);
+  assert.ok(degrees(el).every(d => /^\d+$/.test(d)));
   assert.doesNotMatch(html, /id="kbd"/);
   pressH();
   assert.match(el('staff').innerHTML, /<ellipse/);
@@ -723,7 +988,7 @@ test('El botó i H mantenen l’ajuda en canviar d’acord, reprendre i recarreg
     else skip();
     assert.notEqual(P.judge.ch, first);
     assert.equal(P.judge.hintVisible, true);
-    assert.doesNotMatch(el('targets').innerHTML, /\?/);
+    assert.ok(degrees(el).every(d => /^\d+$/.test(d)));
     el('b-play').onclick();
     await el('b-play').onclick();
     assert.equal(P.judge.hintVisible, true);
@@ -916,17 +1181,17 @@ test('Cap pausa la sessió i impedeix tocar fins que es triï una fonamental', a
   assert.equal(S.roots.length, 12);
 });
 
-test('Notes de l’acord conserva les dues files sense interrogants ni noms', async () => {
+test('Notes de l’acord conserva els graus sense interrogants ni noms quan es mostra l’ajuda', async () => {
   const { P, play, onNote, el } = setup({ ...fixed, source: 'prog', prog: 'custom', custom: 'Cmaj7 | Dm7' });
   await play();
-  const next = el('next-perm');
-  assert.match(next.innerHTML, /Següent.*>D</);
+  assert.match(el('chart').innerHTML, />C<.*>D</);
   onNote(67, 'midi');
-  assert.match(el('targets').innerHTML, /class="hit">5<\/span>/);
-  el('b-reveal').onclick();
-  assert.doesNotMatch(next.innerHTML, /[?]/);
-  el('b-reveal').onclick();
-  assert.doesNotMatch(next.innerHTML, /[?]/);
+  for (const visible of [true, false]) {
+    el('b-reveal').onclick();
+    assert.equal(el('hints').hidden, !visible);
+    assert.deepEqual(degrees(el), ['1', '3', '5', '7']);
+    assert.deepEqual(hits(el), ['5']);
+  }
   assert.equal(P.judge.hit.size, 1);
 });
 
@@ -1032,9 +1297,10 @@ test('El selector respecta les durades vàlides desades i les rodes amb barres',
   for (const [beats, expected] of [[1,2], [3,3], [16,12]]) {
     const { P, el, S } = setup({ ...melody, v: 7, source: 'prog', prog: 'custom', custom: 'Dm7 G7 | Cmaj7', beats, progBeats: 0 });
     assert.equal(S.beats, expected);
-    assert.ok(P.line.every(c => c.beats === expected));
+    assert.ok(P.line.every(c => c.barBeats === expected));
+    assert.deepEqual(Array.from(P.line.slice(0, 3), c => c.beats), [Math.ceil(expected / 2), Math.floor(expected / 2), expected]);
     el('s-beats').onchange({ target: { value: '11' } });
-    assert.ok(P.line.every(c => c.beats === 11));
+    assert.deepEqual(Array.from(P.line.slice(0, 3), c => c.beats), [6, 5, 11]);
   }
   assert.equal(setup({ ...melody, v: 7, source: 'prog', progBeats: 8 }).S.beats, 8);
 });
@@ -1143,9 +1409,10 @@ test('El mode Escales per acords mostra les escales de la roda, bloqueja el rep�
   set('advance', 'complete');
   assert.equal(S.advance, 'tempo');
   assert.equal(el('perm-voice').hidden, true);
-  assert.match(el('targets').innerHTML, /Actual.*Dòrica/);
-  assert.match(el('next-perm').innerHTML, /Següent.*(Mixolídia|Bebop|Disminuïda semitò-to)/);
-  assert.doesNotMatch(el('targets').innerHTML, /perm-degrees/);
+  assert.equal(el('chord-guide').textContent, 'Dòrica');
+  assert.match(el('chart').innerHTML, />D<.*>G<.*>C</);
+  assert.deepEqual(degrees(el), []);
+  assert.equal(el('listening').hidden, true);
   assert.equal(P.judge.targets.length, 0);
   assert.equal(P.line[0].fromQueue, undefined);
   set('source', 'srs');
@@ -1179,10 +1446,12 @@ test('El mode Escales per acords canvia l’acord, el baix i l’escala a temps 
     tick(930);
     assert.equal(P.judge.ch, first);
     assert.equal(P.line[1], next);
-    const announced = el('next-perm').innerHTML.replace('Següent', 'Actual');
+    const announced = el('chord-guide').textContent;
+    assert.equal(announced, ctx.I18N.ca['sc.' + next.info.scaleId]);
     tick(50);
     assert.equal(P.judge.ch, next);
-    assert.equal(el('targets').innerHTML, announced);
+    assert.match(currentSymbol(el), new RegExp('>' + ctx.Theory.symbol(next.pc, next.q, 'letters').root + '<'));
+    assert.equal(el('chord-guide').textContent, ctx.I18N.ca['sc.' + third.info.scaleId]);
     assert.ok(el('staff').innerHTML.includes(ctx.I18N.ca['sc.' + third.info.scaleId]));
     const bass = sounds.find(n => n.type === 'triangle' && Math.round(n.t * 1000) === 1150);
     assert.equal(Math.round(69 + 12 * Math.log2(bass.f / 440)) % 12, next.pc);
@@ -1204,8 +1473,9 @@ test('L’escala es llegeix horitzontalment amb tetrades blanques i notes de pas
   const { ctx, el, set } = setup({ ...fixed, source: 'prog', prog: 'custom', custom: 'C7 Cmaj7', hints: 'always' });
   ctx.crypto = { getRandomValues: bytes => bytes.fill(0) };
   set('mode', 'scale');
-  assert.match(el('targets').innerHTML, /Actual.*>C<.*>7<.*Mixolídia/);
-  assert.match(el('next-perm').innerHTML, /Següent.*Major/);
+  assert.match(currentSymbol(el), />C<.*>7</);
+  assert.equal(el('chord-guide').textContent, 'Mixolídia');
+  assert.equal(ctx.I18N.ca['sc.' + ctx.RC.P.line[1].info.scaleId], 'Major');
   const svg = () => el('staff').innerHTML;
   assert.equal(svg().match(/class="nh"/g).length, 4);
   assert.equal(svg().match(/class="nh passing"/g).length, 3);
@@ -1275,14 +1545,14 @@ test('Canviar els BPM reprograma la guia, el clic i els atacs pendents sense dup
   const active = sounds.filter(n => n.end == null || n.end > n.t);
   assert.deepEqual(starts(active.filter(n => n.f)), [150, 500, 1000, 1500]);
   assert.deepEqual(active.filter(n => !n.f).map(n => Math.round(n.t * 1000)), [150, 1000, 2000]);
-  assert.equal(el('targets').dataset.step, undefined);
+  assert.equal(el('chord-guide').dataset.step, undefined);
   tick(1760); assert.equal(P.judge, first);
   tick(100); assert.notEqual(P.judge, first);
 });
 
 test('El mode Escales per acords segueix el tempo quan es mou un canvi d’acord que ja estava programat', async () => {
   const { el, ctx, tick, play, P, sounds, stop } = setup({
-    ...fixed, mode: 'scale', source: 'prog', beats: 2, bpm: 120, style: 'simple', countIn: false, click: 'always'
+    ...fixed, anticipation: 'off', mode: 'scale', source: 'prog', beats: 2, bpm: 120, style: 'simple', countIn: false, click: 'always'
   });
   const deck = ctx.SRS.exportAll();
   await play(); tick(1050);
@@ -1292,11 +1562,11 @@ test('El mode Escales per acords segueix el tempo quan es mou un canvi d’acord
   assert.equal(P.judge.ch.q, 'm7');
   tick(90);
   assert.equal(P.judge.ch, next);
-  assert.ok(el('targets').innerHTML.includes(ctx.I18N.ca['sc.' + next.info.scaleId]));
+  assert.ok(el('chord-guide').textContent.includes(ctx.I18N.ca['sc.' + next.info.scaleId]));
   const activeBass = sounds.filter(n => n.type === 'triangle' && n.end > n.t);
   assert.deepEqual(activeBass.map(n => Math.round(n.t * 1000)), [150, 1250]);
   tick(1990);
-  assert.match(el('targets').innerHTML, /Major/);
+  assert.match(el('chord-guide').textContent, /Major/);
   stop();
   assert.equal(ctx.SRS.exportAll(), deck);
 });
@@ -1325,7 +1595,7 @@ test('Canviar entre un exercici i Escales per acords respecta la pausa i separa 
 
 test('Els noms catalans es mostren al selector i a la roda desada', () => {
   const { el } = setup({ ...fixed, mode: 'scale', source: 'prog', prog: 'thirds' });
-  assert.match(el('f-mode').innerHTML, />Escales per acords</);
+  assert.match(el('quick-mode').innerHTML, />Escales per acords</);
   assert.match(el('f-prog').innerHTML, />Cicle per trítons</);
   assert.equal(el('stage-source').textContent, 'Cicle per trítons');
 });
@@ -1343,17 +1613,17 @@ test('Les repeticions de C9 poden triar les tres escales i mantenen la que s’h
   for (const [label, notes] of expected) {
     const current = P.judge.ch;
     assert.equal(current.ninth, true);
-    assert.ok(el('targets').innerHTML.includes(label));
+    assert.ok(el('chord-guide').textContent.includes(label));
     assert.deepEqual(Array.from(el('scale').innerHTML.matchAll(/<span[^>]*>([^<]*)<\/span>/g), m => m[1]), notes.split(' '));
     assert.ok(el('staff').innerHTML.includes('C9 · ' + label));
-    const announced = el('next-perm').innerHTML;
+    const announced = P.line[1].info.scaleId;
     set('hints', 'never');
     set('clef', 'bass');
     set('hints', 'always');
     assert.equal(P.judge.ch, current);
-    assert.equal(el('next-perm').innerHTML, announced);
+    assert.equal(P.line[1].info.scaleId, announced);
     skip();
-    assert.equal(el('targets').innerHTML, announced.replace('Següent', 'Actual'));
+    assert.equal(el('chord-guide').textContent, ctx.I18N.ca['sc.' + announced]);
   }
   set('mode', 'arp');
   assert.ok(P.line.every(ch => ch.info.scaleId === 'mixolydian'));
@@ -1627,43 +1897,43 @@ test('L’anticipació només canvia la zona superior i conserva l’ordre dels 
       : el('chord-guide').children.map(c => c.textContent).join(' ');
     const expected = ch => mode === 'scale' ? ctx.I18N.ca['sc.' + ch.info.scaleId]
       : mode === 'perm' ? ch.perm.map(n => n.deg).join(' ') : ch === current ? '1 3 5 7 11' : '1 3 5 7';
-    const rows = () => ['targets', 'next-perm'].map(id => el(id).innerHTML);
-    const start = rows();
+    const start = el('chart').innerHTML;
     assert.equal(S.anticipation, '2');
-    assert.equal(el('next-perm').hidden, false);
+    assert.match(currentSymbol(el), />D</);
     assert.equal(guide(), expected(current));
     await play(); tick(2600);
     assert.match(el('chord').innerHTML, />D</);
-    assert.deepEqual(rows(), start);
+    assert.equal(el('chart').innerHTML, start);
     tick(1500);
     assert.equal(P.beat, 2);
     assert.match(el('staff').innerHTML, /aria-label="D/);
     tick(100);
     assert.equal(P.beat, 3);
     assert.equal(P.judge.ch, current);
-    assert.deepEqual(rows(), start);
-    assert.equal(el('next-perm').hidden, false);
+    assert.equal(el('chart').innerHTML, start);
+    assert.equal(el('stage').dataset.preview, 'true');
+    assert.equal(el('chord-guide').dataset.step, undefined);
     assert.match(el('chord').innerHTML, />G</);
     assert.match(el('staff').innerHTML, /aria-label="G7/);
     assert.equal(guide(), expected(next));
     const upper = [el('chord').innerHTML, guide(), el('staff').innerHTML, el('scale').innerHTML];
     tick(1000);
     assert.equal(P.judge.ch, next);
-    assert.equal(el('targets').innerHTML, start[1].replace('Següent', 'Actual'));
-    assert.match(el('next-perm').innerHTML, />C</);
+    assert.match(currentSymbol(el), />G</);
+    assert.equal(el('stage').dataset.preview, 'false');
+    assert.match(el('chart').innerHTML, />D<.*>G<.*>C</);
     assert.deepEqual([el('chord').innerHTML, guide(), el('staff').innerHTML, el('scale').innerHTML], upper);
   }
 });
 
-test('Les dues files són visibles amb qualsevol anticipació, també a Fàcil', async () => {
+test('La franja manté l’acord que sona amb qualsevol anticipació, també a Fàcil', async () => {
   const { play, tick, el, set, storage, S } = setup({ ...melody, source: 'prog', prog: 'custom', custom: 'Dm7 G7 Cmaj7' });
   const lead = value => el('s-anticipation').onchange({ target: { value } });
   function check(root) {
     assert.match(el('chord').innerHTML, new RegExp('>' + root + '<'));
-    assert.match(el('targets').innerHTML, /Actual.*>D</);
-    assert.match(el('next-perm').innerHTML, /Següent.*>G</);
-    assert.equal(el('next-perm').hidden, false);
-    assert.notEqual(el('next-perm')['aria-hidden'], 'true');
+    assert.match(currentSymbol(el), />D</);
+    assert.match(el('chart').innerHTML, />D<.*>G<.*>C</);
+    assert.equal(el('stage').dataset.preview, String(root === 'G'));
   }
   lead('1');
   await play(); tick(1500);
@@ -1685,9 +1955,9 @@ test('Les dues files són visibles amb qualsevol anticipació, també a Fàcil',
   check('D');
 });
 
-test('Durant l’anticipació els encerts i el cursor segueixen l’acord sonor i H ajuda el futur acord', async () => {
+test('Durant l’anticipació els encerts es compten sense cursor i H ajuda el futur acord', async () => {
   const { el, play, tick, onNote, P, ctx } = setup({ ...melody, source: 'prog', prog: 'custom',
-    custom: 'Dm7 G7 Cmaj7', permRhythm: [4, 4, 4, 4] });
+    custom: 'Dm7 G7 Cmaj7' });
   const pressH = () => ctx.document.keydown({ key: 'h', target: { closest: () => null } });
   await play(); tick(200);
   const first = P.judge;
@@ -1695,7 +1965,8 @@ test('Durant l’anticipació els encerts i el cursor segueixen l’acord sonor 
   playStep(0);
   assert.match(el('staff').innerHTML, /nh quiet/);
   tick(1000);
-  assert.equal(el('targets').dataset.step, '2');
+  assert.equal(el('chord-guide').dataset.step, undefined);
+  assert.equal(el('hints').hidden, true);
   assert.match(el('staff').innerHTML, /aria-label="G7/);
   assert.doesNotMatch(el('staff').innerHTML, /ellipse/);
   playStep(1);
@@ -1707,8 +1978,8 @@ test('Durant l’anticipació els encerts i el cursor segueixen l’acord sonor 
   assert.doesNotMatch(el('staff').innerHTML, /nh hit/);
   pressH();
   playStep(2); playStep(3);
-  assert.equal(el('targets').innerHTML.match(/class="hit"/g).length, 4);
-  assert.doesNotMatch(el('next-perm').innerHTML, /class="hit"/);
+  assert.equal(first.hit.size, 4);
+  assert.deepEqual(hits(el), []);
   tick(1200);
   assert.equal(P.sess.pass, 1);
   assert.equal(P.judge.hit.size, 0);
@@ -1726,12 +1997,9 @@ test('Els graus són numèrics i la correcció, el xifrat i Progrés conserven l
       custom: 'C7b9 Cm7b5 C7#5', permDegs: [1, 3, 5, 7, 9, 13], permVoice: false });
     await play();
     assert.match(el('chord').innerHTML, /7♭9\(♭13\)/);
-    assert.match(el('targets').innerHTML, /7♭9\(♭13\)/);
-    for (const id of ['targets', 'next-perm']) {
-      const digits = el(id).innerHTML.split('perm-degrees')[1];
-      assert.doesNotMatch(digits, /♭|♯/);
-      assert.match(digits, />13</);
-    }
+    assert.match(currentSymbol(el), /7♭9\(♭13\)/);
+    assert.ok(degrees(el).every(d => /^\d+$/.test(d)));
+    assert.ok(degrees(el).includes('13'));
     assert.doesNotMatch(el('cardinfo').textContent, /Caixa|%|Nou|Reforç/);
     for (const tone of P.judge.targets) {
       if (tone.deg === 13) {
@@ -1742,7 +2010,7 @@ test('Els graus són numèrics i la correcció, el xifrat i Progrés conserven l
       onNote(60 + tone.pc, 'midi');
       assert.ok(P.judge.hit.has(tone.label));
     }
-    assert.match(el('targets').innerHTML, /class="hit">13</);
+    assert.ok(hits(el).includes('13'));
     stop();
     assert.equal(ctx.SRS.get(mode, '7b9', 0).scores[0], 100);
     set('permDegs', [1, 3, 5, 7, 9]);
@@ -1756,7 +2024,7 @@ test('Els graus són numèrics i la correcció, el xifrat i Progrés conserven l
 test('La progressió personalitzada accepta els xifrats amb tensions explícites de la pràctica', () => {
   const { ctx, el } = setup({ ...fixed, source: 'prog', prog: 'custom', custom: 'C7♭9(♭13) G7#5(#11)' });
   assert.match(el('chord').innerHTML, /7♭9\(♭13\)/);
-  assert.match(el('next-perm').innerHTML, /7♯5\(♯11\)/);
+  assert.match(el('chart').innerHTML, /7♯5\(♯11\)/);
   assert.equal(ctx.Theory.parseChord('Cmaj7(♭13)'), null);
 });
 
@@ -1781,13 +2049,15 @@ test('Els graus de la capçalera marquen només els encerts, sense desplaçar le
   assert.ok(guide.textContent);
 });
 
-test('El cursor superior segueix el de la fila Actual amb swing, canvis de tempo i marimba silenciada', async () => {
+test('El cursor segueix la guia amb swing, canvis de tempo i marimba silenciada', async () => {
   const { el, play, tick, P, onNote } = setup({ ...melody, style: 'swing', anticipation: 'off' });
-  const guide = el('chord-guide'), row = el('targets');
+  const guide = el('chord-guide');
   function check(step) {
     assert.equal(guide.dataset.step, step);
-    assert.equal(guide.dataset.step, row.dataset.step);
-    assert.equal(guide.style['--cursor'], row.style['--cursor']);
+    if (step !== undefined) {
+      assert.equal(guide.style['--step'], step);
+      assert.ok(+guide.style['--cursor'] >= 0 && +guide.style['--cursor'] < 1);
+    }
   }
   await play(); tick(200);
   check('0');
@@ -1809,7 +2079,7 @@ test('El cursor superior segueix el de la fila Actual amb swing, canvis de tempo
 });
 
 test('L’anticipació separa els encerts i el cursor fins i tot si es repeteix el xifrat', async () => {
-  const { el, play, tick, P, onNote, set } = setup({ ...melody, permRhythm: [4, 4, 4, 4] });
+  const { el, play, tick, P, onNote, set } = setup({ ...melody, permDegs: [1, 3, 5, 7, 9, 11, 13] });
   const guide = el('chord-guide');
   await play(); tick(200);
   const first = P.judge;
@@ -1817,12 +2087,13 @@ test('L’anticipació separa els encerts i el cursor fins i tot si es repeteix 
   assert.equal(guide.children[0].className, 'hit');
   tick(1000);
   assert.equal(P.judge, first);
-  assert.equal(el('targets').dataset.step, '2');
+  assert.equal(el('stage').dataset.preview, 'true');
+  assert.ok(first.events[4].start <= 1.2 && first.events[4].end > 1.2);
   assert.equal(guide.dataset.step, undefined);
   onNote(60 + first.targets[1].pc, 'midi');
   assert.ok(guide.children.every(c => !c.className));
   set('anticipation', 'off');
-  assert.equal(guide.dataset.step, '2');
+  assert.equal(guide.dataset.step, '4');
   assert.equal(guide.children.filter(c => c.className === 'hit').length, 2);
   set('anticipation', '2');
   assert.equal(guide.dataset.step, undefined);

@@ -16,18 +16,18 @@ RandomChord és una aplicació web per practicar acords i improvisar amb acompan
 
 1. A la benvinguda, prem **Activa el micròfon** o **Connecta MIDI**. Si fas servir el micròfon, posa’t auriculars perquè l’acompanyament no interfereixi en la detecció.
 2. Tria l’afinació del teu instrument i prem **Comença a practicar**. Per exemple, **Do** per a piano, guitarra o veu, **Si♭** per a trompeta en si bemoll i **Mi♭** per a saxo alt.
-3. Tria **Notes de l’acord** i, a **Ordre dels acords**, selecciona **Progressions → Progressió personalitzada**. Escriu `Cmaj7` i deixa marcats els graus **1, 3, 5 i 7**. Amb el xifrat de jazz veuràs **CΔ7**.
+3. Tria **Notes de l’acord** al selector de la pantalla principal. Obre **Sessió** i, a **Ordre dels acords**, selecciona **Progressions → Progressió personalitzada**. Escriu `Cmaj7` i deixa marcats els graus **1, 3, 5 i 7**. Amb el xifrat de jazz veuràs **CΔ7**.
 4. Selecciona **Fàcil** i prem **Començar**. Toca les notes **d’una en una**. L’acord es mantindrà fins que l’hagis completat.
 
-Toca **do, mi, sol** i un altre **do** més agut. Veuràs tres graus marcats en verd, perquè repetir el do en una altra octava només compta una vegada. Toca **si** per completar l’acord. A mesura que encertes les notes, apareixen al pentagrama.
+Toca **do, mi, sol** i un altre **do** més agut. Veuràs tres graus marcats en verd, perquè repetir el do en una altra octava només compta una vegada. Toca **si** per completar l’acord.
 
 Els graus es mostren sense alteracions. Per exemple, si veus **Cm7♭5** i l’ordre **5 3 7 1**, toca sol♭, mi♭, si♭ i do. Si l’exercici demana la tretzena de **C7♭9** i ha de ser menor, el xifrat ho concreta amb **C7♭9(♭13)**. El grau **13** correspon aleshores a la♭.
 
-Si necessites una pista, prem **H** per veure les notes o **L** per escoltar l’acord. L’ajuda visual comença desactivada i el navegador recorda la teva tria.
+Prem **Ajuda** o la tecla **H** per mostrar o amagar el pentagrama. Quan és visible, també hi veuràs els encerts en verd. L’ajuda comença desactivada i el navegador recorda la teva tria. Per escoltar l’acord, prem l’altaveu o la tecla **L**.
 
 ## Improvisa sobre un ii–V–I
 
-Tria **Escales per acords** i escriu `Dm7 G7 | Cmaj7` a la progressió pròpia. Selecciona **Swing**, **120 bpm** i **4/4**. Cada acord durarà dos segons.
+Tria **Escales per acords** i escriu `Dm7 G7 | Cmaj7` a la progressió personalitzada. Selecciona **Swing**, **120 bpm** i **4/4**. Dm7 i G7 duraran un segon cadascun. Cmaj7 ocuparà tot el segon compàs i durarà dos segons.
 
 Prova de mantenir el **fa** quan passis de Dm7 a G7 i de baixar al **mi** quan arribis a Cmaj7. El fa és la tercera de Dm7 i la setena de G7. En baixar mig to, arribes a la tercera de Cmaj7.
 
@@ -37,13 +37,21 @@ En aquest mode, el micròfon s’apaga i pots improvisar lliurement. Quan tornes
 
 ## Compàs i anticipació
 
-A **Normal**, cada acord dura un compàs. A la barra inferior pots triar de **2/4** a **12/4** i canviar l’agrupació. Prova **5/4** a **3+2** i després a **2+3**. El segon accent passa del quart temps al tercer. L’entrada, el metrònom i els cercles de pulsació segueixen la mateixa agrupació.
+A **Normal**, tria un compàs de **2/4** a **12/4** a la barra inferior. Per ajustar el tempo, prem els **bpm** i mou el lliscador o utilitza els botons **−** i **+**.
 
-Les files **Actual** i **Següent** sempre són visibles i canvien amb la música. Si vols preparar el proper acord sense moure la mirada, fixa’t en el xifrat gran i els graus que té a sota. A **Escales per acords** hi veuràs el nom de l’escala.
+Cada casella de la franja representa un compàs. Quan hi ha més de quatre compassos, la lectura continua a l’esquerra d’una nova fila de quatre. Les caselles sobrants queden en blanc.
 
-Mentre el xifrat gran correspon a l’acord que sona, els graus que encertes es marquen en verd tant a dalt com a la fila **Actual**. A **Permutacions**, el cursor de la marimba també es mou als dos llocs. Quan el xifrat gran s’avança, pots acabar l’acord seguint la fila **Actual**.
+- Si escrius `Cmaj7 A7 Dm7 G7` sense barres, cada acord ocupa un compàs.
+- Si escrius `Dm7 G7 | Cmaj7 | Cm7 F7 | Bbmaj7`, les barres separen els quatre compassos. En **4/4**, els acords del primer i del tercer compàs duren dos temps cadascun.
+- Prova **5/4** a **3+2** i després a **2+3**. El canvi de Dm7 a G7 i el segon accent passen del quart temps al tercer. L’entrada, el metrònom i els cercles de pulsació segueixen l’agrupació.
 
-A **Configuració → Pràctica → Anticipació del següent acord** pots avançar la part superior i el pentagrama un temps, dos temps (per defecte) o des del primer temps del compàs. Per exemple, en un 4/4 de Dm7 a G7, a partir del tercer temps ja veuràs G7 a dalt mentre continues tocant Dm7. A **Fàcil** o amb l’anticipació desactivada, a dalt sempre hi veuràs l’acord actual.
+Cada acord té com a mínim un temps. Si n’escrius més dels que hi caben, l’aplicació t’avisa i passa els sobrants al compàs següent.
+
+La franja de dalt marca en **groc** l’acord que sona. Prova la progressió `Cmaj7 A7 Dm7 G7`. En un 4/4 amb dos temps d’anticipació, al tercer temps de Dm7 ja veuràs G7 i els graus nous en **lila**. La franja continuarà marcant Dm7 fins al primer temps de G7.
+
+A **Permutacions**, l’interruptor **Instrument guia** de la pantalla principal activa o silencia la marimba. Toca a corxeres, amb swing quan tries aquest estil. Una barra sota el grau indica quina nota toca. Quan apareix la nova permutació, la barra s’amaga. Pots acabar la permutació anterior mentre sona l’acord. Els encerts compten per a aquell acord.
+
+A **Configuració → Pràctica → Anticipació del següent acord** pots triar un temps, dos temps (per defecte) o tot el compàs. També s’anticipen el pentagrama, si l’has activat, i el nom de l’escala a **Escales per acords**. A **Fàcil** o amb l’anticipació desactivada, el xifrat gran sempre correspon a l’acord que sona.
 
 ## Repàs i progrés
 
@@ -72,6 +80,7 @@ RandomChord està escrit en HTML, CSS i JavaScript. S’executa al navegador sen
 | [Pràctica](js/app.js) | Prepara la roda, compara les notes tocades amb els graus esperats i actualitza la puntuació. |
 | [Acompanyament](js/audio.js) | Sintetitza els instruments amb Web Audio i programa les pulsacions. |
 | [Notació](js/notation.js) | Dibuixa el pentagrama en SVG. |
+| [Recursos visuals](assets/) | Inclou les imatges de la trompeta i les fonts locals Noto Sans i Noto Music amb la [llicència OFL](assets/OFL.txt). |
 | [Repetició espaiada](js/srs.js) | Programa els repassos amb cinc caixes de Leitner i desa el progrés a `localStorage`. |
 
 ### Proves

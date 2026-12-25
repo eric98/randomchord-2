@@ -38,7 +38,7 @@
     mode: 'arp', permDegs: [1, 3, 5, 7], source: 'srs', prog: 'ii-V-I', progKey: 0, keyMode: 'cycle', custom: 'Dm7 G7 | Cmaj7 | Cm7 F7 | Bbmaj7',
     quals: ['maj7', '7', 'm7', 'm7b5'], roots: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
     bpm: 80, beats: 4, groupings: {}, anticipation: '2', style: 'swing', advance: 'tempo', hints: 'never',
-    permVoice: true, permRhythm: [8, 8, 8, 8, 8, 8, 8],
+    permVoice: true,
     vol: { master: 0.95, click: 0.6, bass: 0.8, keys: 0.6, drums: 0.55, perm: 0.65 },
     click: 'countin', countIn: true,
     thr: 1, soft: false, newPer: 8, outFail: false, recordAll: true,
@@ -87,13 +87,34 @@
 
   if (!BEATS.includes(S.beats)) S.beats = DEF.beats;
   if (!LEADS.includes(S.anticipation)) S.anticipation = DEF.anticipation;
+  if (S.prog !== 'custom' && !Th.PROG_ORDER.includes(S.prog)) { S.prog = DEF.prog; saveS(); }
   function grouping(beats) {
     const saved = S.groupings?.[beats];
     return GROUPS[beats].includes(saved) ? saved : GROUPS[beats][0];
   }
+  // Quan els acords coincideixen amb els grups, el canvi segueix l'accent.
+  // En la resta de casos repartim els temps sencers, començant pels trams llargs.
   function setMeter(ch, beats) {
-    ch.beats = beats;
+    ch.barBeats = beats;
     ch.groups = grouping(beats).split('+').map(Number);
+    const { slot = 0, count = 1 } = ch.position || {};
+    const boundary = i => count === ch.groups.length
+      ? ch.groups.slice(0, i).reduce((total, n) => total + n, 0)
+      : i * Math.floor(beats / count) + Math.min(i, beats % count);
+    ch.barOffset = boundary(slot);
+    ch.beats = boundary(slot + 1) - ch.barOffset;
+  }
+  // Només el baix i l'harmonia es tallen al límit de cada acord.
+  function harmonyGroups(ch) {
+    if (ch.beats === ch.barBeats) return ch.groups;
+    const groups = [];
+    for (let b = 0; b < ch.beats;) {
+      const { pos, length } = pulse(ch, ch.barOffset + b);
+      const span = Math.min(ch.beats - b, length - pos);
+      groups.push(span);
+      b += span;
+    }
+    return groups;
   }
   // Tant el clic com la bateria i els indicadors comparteixen la mateixa pulsació local.
   function pulse(ch, b) {
@@ -105,6 +126,7 @@
   }
 
   if ('showHeard' in S) { delete S.showHeard; saveS(); }
+  if ('permRhythm' in S) { delete S.permRhythm; saveS(); }
   if (!['always', 'never'].includes(S.hints)) { S.hints = DEF.hints; saveS(); }
   if (!MODES.includes(S.mode)) { S.mode = DEF.mode; saveS(); }
 
@@ -165,29 +187,34 @@
     return ch.ninth || ch.q.endsWith('b9') || (ch.perm && S.mode === 'perm' ? ch.perm.some(n => n.deg === 9) : hasNinth());
   }
   const symHTML = (pc, q, ninth = hasNinth(), extra = '') => { const s = Th.symbol(pc, q, S.notation, ninth); return `<span class="r">${s.root}</span><span class="a">${s.acc}</span><span class="q${extra ? ' tension' : ''}">${s.suf}${extra}</span>`; };
-  const symText = (pc, q, ninth = hasNinth()) => Th.symbolText(pc, q, S.notation, ninth);
+  const symText = (pc, q, ninth = hasNinth(), extra = '') => Th.symbolText(pc, q, S.notation, ninth) + extra;
   const keyName = pc => { const r = Th.spellRoot(pc, 'maj7'); return Th.LETTERS[r.l] + Th.ACC[r.a]; };
 
   // ---------------- Estat de la pràctica ----------------
   const P = {
-    playing: false, paused: false, line: [], si: 0, sBeat: 0, countIn: 0, countTotal: 0,
+    playing: false, paused: false, line: [], sequence: [], si: 0, sBeat: 0, countIn: 0, countTotal: 0,
     judge: null, pending: null, cue: null, queue: [], qTotal: 0, qDone: 0, reinforce: false,
     progIdx: 0, key: 0, st: { style: 'swing', voicing: null, bassPrev: null }, sess: null,
     passStreak: 0, beat: 0, spb: 0.75, activeFrom: 0, pitch: null, gmode: null, sel: null
   };
   let chordSeq = 0, lastPulled = null;
 
-  function mkChord(pc, q, beats) {
-    // Triem l’escala en preparar la cua perquè Següent i Actual anunciïn la mateixa.
+  function mkChord(pc, q, beats, position) {
+    // L’escala de l’anticipació ha de coincidir amb la que es tocarà.
     const info = Th.chordInfo(mod(pc, 12), q, S.mode === 'scale' ? pickScale : null);
-    const c = { pc: info.pc, q, info, id: ++chordSeq };
+    const c = { pc: info.pc, q, info, id: ++chordSeq, position };
     setMeter(c, beats);
     if (S.mode === 'perm') c.perm = makePerm(c.info);
     return c;
   }
+  // La franja llegeix compassos i el motor avança acord per acord.
   function progSeq() {
-    if (S.prog === 'custom') return Th.parseProgression(S.custom).chords;
-    return (Th.PROGS[S.prog] || []).map(([pc, q]) => ({ pc, q }));
+    if (S.source !== 'prog') return [];
+    const bars = S.prog === 'custom' ? Th.parseProgression(S.custom, S.beats).bars
+      : Th.PROGS[S.prog].map(([pc, q]) => [{ pc, q }]);
+    return bars.flatMap((bar, index) => bar.map((item, slot) => ({
+      item, bars, index, slot, count: bar.length
+    })));
   }
   function nextKey() {
     if (S.prog === 'custom') return;
@@ -209,20 +236,31 @@
       while (!allowed.includes(pc)) pc = mod(pc + 5, 12);
       c = mkChord(pc, pickA(quals()), B);
     } else {
-      const seq = progSeq();
+      const seq = P.sequence;
       if (!seq.length) c = mkChord(0, 'maj7', B);
       else {
         if (P.progIdx >= seq.length) { P.progIdx = 0; nextKey(); }
-        const it = seq[P.progIdx++];
-        c = mkChord(S.prog === 'custom' ? it.pc : P.key + it.pc, it.q, B);
+        const position = seq[P.progIdx++], it = position.item;
+        c = mkChord(S.prog === 'custom' ? it.pc : P.key + it.pc, it.q, B, position);
         c.ninth = it.ninth;
         c.extension = it.extension;
-        c.key = P.key;
+        if (S.prog !== 'custom') c.key = P.key;
+        c.progIndex = P.progIdx - 1;
       }
     }
     lastPulled = c; return c;
   }
-  function fill() { while (P.line.length < P.si + 3) P.line.push(pull()); }
+  function fill() {
+    while (P.line.length < P.si + 3) P.line.push(pull());
+    // Completem el compàs per conservar-lo sencer si canvia la mètrica.
+    const last = P.line.at(-1).position;
+    if (last) for (let slot = last.slot + 1; slot < last.count; slot++) P.line.push(pull());
+  }
+  function updateMeter(ch) {
+    if (ch.progIndex !== undefined) ch.position = P.sequence[ch.progIndex];
+    else if (ch.position) return; // Acord ja programat de la progressió anterior.
+    setMeter(ch, S.beats);
+  }
 
   function newJudge(ch) {
     const targets = chordTargets(ch);
@@ -246,7 +284,7 @@
     P.progIdx = 0; P.key = +S.progKey; lastPulled = null;
     P.skipReq = false; P.countIn = 0;
     if (S.source === 'srs') buildQueue(); else { P.queue = []; P.qTotal = 0; P.qDone = 0; P.reinforce = false; }
-    P.line = []; P.si = 0; P.sBeat = 0; fill();
+    P.line = []; P.sequence = progSeq(); P.si = 0; P.sBeat = 0; fill();
     P.judge = newJudge(P.line[0]); P.pending = null; P.passStreak = 0;
     renderPractice();
   }
@@ -260,6 +298,9 @@
     if (S.source === 'prog') { P.progIdx = 0; P.key = +S.progKey; }
     const keep = Math.max(1, P.si + 1);
     P.line.length = Math.min(P.line.length, keep);
+    // Els acords ja programats no formen part de la nova volta.
+    P.sequence = progSeq();
+    for (const ch of P.line) delete ch.progIndex;
     lastPulled = P.line[P.line.length - 1];
     if (S.source === 'prog') lastPulled = null;
     fill();
@@ -305,13 +346,10 @@
       if (expected?.pc === pc && !J.hit.has(expected.label)) {
         J.hit.add(expected.label);
         if (J.mode === 'perm') J.order++;
-        if (J === P.judge) {
-          renderTargets();
-          if (upperChord() === J.ch) {
-            // Conserva les altres cel·les i el cursor mentre s’il·lumina aquest grau.
-            $('#chord-guide').children[J.targets.indexOf(expected)].className = 'hit';
-            renderHints(J.ch);
-          }
+        if (J === P.judge && upperChord() === J.ch) {
+          // L'encert de l'acord que sona no ha de tenyir el que s'anticipa.
+          $('#chord-guide').children[J.targets.indexOf(expected)].className = 'hit';
+          renderHints(J.ch);
         }
       }
       if (!J.done && J.hit.size >= J.targets.length) { J.done = true; J.doneAt = performance.now(); onComplete(J); }
@@ -353,7 +391,7 @@
   function onBeat(t0, spb) {
     if (P.countIn > 0) {
       const k = P.countTotal - P.countIn + 1;
-      if (S.click !== 'off') metronome(t0, k - 1, pulse(P.line[0], k - 1).pos);
+      if (S.click !== 'off') metronome(t0, k - 1, pulse(P.countMeter, k - 1).pos);
       A.at(t0, () => showCount(k));
       P.countIn--;
       return;
@@ -367,18 +405,20 @@
     }
     fill();
     const ch = P.line[P.si], b = P.sBeat;
+    const beat = ch.barOffset + b;
     if (b === 0) {
       const nx = P.line[P.si + 1];
       P.st.style = S.style;
-      P.st.alternate = !P.st.alternate;
-      A.scheduleChord(P.st, ch.info, mod(ch.pc - tr(), 12), nx ? mod(nx.pc - tr(), 12) : null, ch.beats, t0, spb, ch.groups);
+      if (beat === 0) P.st.alternate = !P.st.alternate;
+      A.scheduleChord(P.st, ch.info, mod(ch.pc - tr(), 12), nx ? mod(nx.pc - tr(), 12) : null,
+        ch.beats, t0, spb, harmonyGroups(ch));
       const events = playPermutation(ch, t0, spb, ch.beats);
       P.cue = events ? { ch, events } : null;
       A.at(t0, at => uiChordStart(ch, at, 60 / S.bpm));
     }
-    const { pos, length } = pulse(ch, b);
-    A.scheduleDrums(P.st.style, t0, spb, pos, length, b === 0, P.st.alternate);
-    if (S.click === 'always' || (P.st.style === 'click' && S.click !== 'off')) metronome(t0, b, pos);
+    const { pos, length } = pulse(ch, beat);
+    A.scheduleDrums(P.st.style, t0, spb, pos, length, beat === 0, P.st.alternate);
+    if (S.click === 'always' || (P.st.style === 'click' && S.click !== 'off')) metronome(t0, beat, pos);
     A.at(t0, () => uiBeat(ch, b));
     P.sBeat++;
     if (P.sBeat >= ch.beats) {
@@ -395,6 +435,7 @@
       P.line.shift(); P.si = Math.max(0, P.si - 1);
       const J = P.judge;
       if (J && J.mode !== 'scale' && !J.final) {
+        if (P.pending) finalize(P.pending.judge);
         P.pending = { judge: J, boundary: t0 };
         // El detector necessita uns mil·lisegons per confirmar l’última nota.
         setTimeout(() => {
@@ -420,7 +461,8 @@
     P.countTotal = P.countIn = !resume && S.countIn ? S.beats : 0;
     P.si = 0; P.sBeat = 0; P.skipReq = false; P.st.alternate = true;
     const ch = P.line[0];
-    setMeter(ch, S.beats);
+    for (const item of P.line) updateMeter(item);
+    P.countMeter = { groups: grouping(S.beats).split('+').map(Number) };
     if (!resume) P.judge = newJudge(ch);
     P.judge.tStart = Infinity;
     renderStageChord();
@@ -430,7 +472,7 @@
   function playPermutation(ch, t0, spb, beats) {
     if (S.mode !== 'perm' || !S.permVoice) return null;
     const seq = permutation(ch);
-    const events = A.permutationTiming(seq.length, S.permRhythm, S.style, t0, spb, beats);
+    const events = A.permutationTiming(seq.length, S.style, t0, spb, beats);
     A.schedulePermutation(mod(ch.pc - tr(), 12), intervals(seq), events);
     return events;
   }
@@ -499,14 +541,9 @@
     if (P.judge.skipped) return;
     if (P.judge.ch.fromQueue) P.qTotal--;
     if (!P.playing || P.paused || (P.judge.tStart === Infinity && !P.sBeat && !P.si)) {
-      const waiting = P.judge.tStart === Infinity, previous = P.judge.ch;
+      const waiting = P.judge.tStart === Infinity;
       P.line.shift(); fill(); P.judge = newJudge(P.line[0]);
-      if (waiting) {
-        P.judge.tStart = Infinity;
-        // Si se salta durant l’entrada, conserva el compàs que ja s’està comptant.
-        P.line[0].beats = previous.beats;
-        P.line[0].groups = previous.groups;
-      }
+      if (waiting) P.judge.tStart = Infinity;
       renderStageChord(); return;
     }
     P.judge.skipped = true;
@@ -604,11 +641,11 @@
       const st = { style, voicing: null, bassPrev: null };
       const ch = P.line[0], spb = 60 / S.bpm, t0 = ctx.currentTime + 0.1;
       const beats = Math.ceil(2 / spb);
-      for (let start = 0; start < beats; start += ch.beats) {
-        A.scheduleChord(st, ch.info, mod(ch.pc - tr(), 12), null, ch.beats, t0 + start * spb, spb, ch.groups);
+      for (let start = 0; start < beats; start += ch.barBeats) {
+        A.scheduleChord(st, ch.info, mod(ch.pc - tr(), 12), null, ch.barBeats, t0 + start * spb, spb, ch.groups);
       }
       for (let b = 0; b < beats; b++) {
-        const beat = b % ch.beats, { pos, length } = pulse(ch, beat);
+        const beat = b % ch.barBeats, { pos, length } = pulse(ch, beat);
         A.scheduleDrums(style, t0 + b * spb, spb, pos, length, beat === 0);
         if (timed() && (S.click === 'always' || (style === 'click' && S.click !== 'off'))) {
           metronome(t0 + b * spb, beat, pos);
@@ -638,10 +675,44 @@
     $('#stage-source').textContent = S.source === 'prog'
       ? progName(S.prog)
       : t('src.' + S.source);
-    renderUpper(); renderNext(); renderBeats(); renderTargets();
+    renderChart(empty); renderUpper(); renderBeats();
   }
 
-  // Només la capçalera s’avança. Les dues files i l’avaluació segueixen el so.
+  // Reserva prou amplada per a les alteracions i les tensions sense desplaçar els graus.
+  function symbolUnits(text) {
+    let units = 0;
+    for (const c of text) {
+      units += c === 'm' ? 1 : /[A-ZΔø]/.test(c) ? .78 : /[j()♭♯-]/.test(c) ? .42 : .64;
+    }
+    return units;
+  }
+
+  // Un compàs per casella. L'anticipació no mou el marcador de l'acord que sona.
+  function renderChart(empty) {
+    const el = $('#chart'), ch = P.judge.ch;
+    const pos = ch.position;
+    const start = pos ? pos.index - pos.index % 4 : 0;
+    const bars = pos ? pos.bars.slice(start, start + 4) : P.line.slice(0, 3).map(item => [item]);
+    el.classList.toggle('loop-start', !!pos && start === 0);
+    el.classList.toggle('loop-end', !!pos && start + bars.length === pos.bars.length);
+    if (empty) { el.innerHTML = ''; return; }
+    const cells = bars.map((bar, i) => {
+      const chords = bar.map((item, slot) => {
+        const active = pos ? pos.index === start + i && pos.slot === slot : item === ch;
+        // La lectura dels altres compassos no ha de sortejar escales ni permutacions.
+        const chord = active ? ch : pos ? { ...item, pc: mod(item.pc + (ch.key ?? 0), 12) } : item;
+        const ninth = includesNinth(chord), extra = extensions(chord);
+        const symbol = symHTML(chord.pc, chord.q, ninth, extra);
+        const units = symbolUnits(symText(chord.pc, chord.q, ninth, extra));
+        return `<span class="chart-chord"${active ? ' aria-current="step"' : ''}><b style="--units:${units}">${symbol}</b></span>`;
+      });
+      return `<div role="listitem" style="--columns:${bar.length <= 2 ? bar.length : Math.ceil(bar.length / 2)}">${chords.join('')}</div>`;
+    });
+    if (pos) while (cells.length < 4) cells.push('<div aria-hidden="true"></div>');
+    el.innerHTML = cells.join('');
+  }
+
+  // Només s'anticipa la lectura. L'avaluació i l'instrument guia segueixen el so.
   function upperChord() {
     const [current, next] = P.line;
     if (!next || !timed() || !P.playing || P.judge.tStart === Infinity || S.anticipation === 'off') return current;
@@ -655,16 +726,20 @@
   function extensions(ch) {
     if (ch.extension) return '(' + ch.extension + ')';
     if (S.mode === 'scale') return '';
-    const tones = displayedTargets(ch);
+    if (ch !== P.judge.ch && !S.permDegs.some(d => d > 9)) return '';
+    const tones = ch === P.judge.ch ? P.judge.targets : selectedTones(ch.info || Th.chordInfo(ch.pc, ch.q));
     const altered = tones.find(x => x.deg > 9 && x.label !== String(x.deg));
     return altered ? '(' + altered.label + ')' : '';
   }
   function renderUpper() {
     const ch = upperChord();
+    const preview = ch !== P.judge.ch;
+    $('#stage').dataset.preview = String(preview);
     const ninth = includesNinth(ch), extra = extensions(ch);
+    const text = symText(ch.pc, ch.q, ninth, extra);
+    $('#chord').setAttribute('aria-label', t(preview ? 'st.next' : 'st.current') + ' ' + text);
+    $('#chord').style.setProperty('--units', symbolUnits(text));
     $('#chord').innerHTML = symHTML(ch.pc, ch.q, ninth, extra);
-    $('#chord').classList.toggle('long', symText(ch.pc, ch.q, ninth).length >= 6);
-    $('#chord').classList.toggle('extended', !!extra);
     const guide = $('#chord-guide');
     if (S.mode === 'scale') {
       guide.textContent = t('sc.' + ch.info.scaleId);
@@ -672,6 +747,7 @@
       const seq = displayedTargets(ch);
       const hits = ch === P.judge.ch ? P.judge.hit : null;
       guide.style.setProperty('--cells', seq.length);
+      guide.style.setProperty('--digit-width', seq.some(x => x.deg > 9) ? 1.28 : .83);
       guide.replaceChildren(...seq.map(x => {
         const cell = document.createElement('span');
         cell.textContent = String(x.deg);
@@ -683,42 +759,22 @@
     renderHints(ch);
     renderCursor();
   }
-  function chordRow(ch, judge) {
-    const title = t(judge ? 'st.current' : 'st.next');
-    const heading = `<div class="perm-chord"><small>${esc(title)}</small><b>${symHTML(ch.pc, ch.q, includesNinth(ch), extensions(ch))}</b></div>`;
-    if (S.mode === 'scale') return heading + `<div class="scale-name">${esc(t('sc.' + ch.info.scaleId))}</div>`;
-    const seq = displayedTargets(ch);
-    const degrees = seq.map(x => {
-      const hit = judge?.hit.has(x.label);
-      return `<span${hit ? ' class="hit"' : ''}>${x.deg}</span>`;
-    }).join('');
-    return heading + `<div class="perm-degrees" style="--cells:${seq.length}">${degrees}</div>`;
-  }
   function renderCursor() {
-    const J = P.judge;
-    const events = P.playing && !P.paused && J?.mode === 'perm' && J.events;
+    const guide = $('#chord-guide'), J = P.judge;
+    // Dos compassos amb el mateix xifrat poden tenir permutacions diferents.
+    const events = P.playing && !P.paused && J?.mode === 'perm' && upperChord() === J.ch && J.events;
     const now = A.now() - A.outLat();
     const i = events ? activeStep(events, now) : -1;
-    const position = i < 0 ? 0 : i + (now - events[i].start) / (events[i].end - events[i].start);
-    drawCursor($('#targets'), i, position);
-    // L'acord anticipat encara no té cap atac, encara que es repeteixi el mateix xifrat.
-    drawCursor($('#chord-guide'), upperChord() === J.ch ? i : -1, position);
-  }
-  function drawCursor(el, i, position) {
     if (i < 0) {
-      if (el.dataset.step !== undefined) delete el.dataset.step;
+      if (guide.dataset.step !== undefined) delete guide.dataset.step;
       return;
     }
-    if (el.dataset.step !== String(i)) {
-      el.dataset.step = String(i);
-      el.style.setProperty('--step', i);
+    if (guide.dataset.step !== String(i)) {
+      guide.dataset.step = String(i);
+      guide.style.setProperty('--step', i);
     }
-    el.style.setProperty('--cursor', position);
-  }
-  function renderNext() {
-    const next = P.line[1], row = $('#next-perm');
-    row.innerHTML = next ? chordRow(next) : '';
-    row.hidden = !next;
+    const e = events[i];
+    guide.style.setProperty('--cursor', (now - e.start) / (e.end - e.start));
   }
   function boxPips(box) { let s = '<span class="pips">'; for (let i = 1; i <= 5; i++) s += `<i class="${i <= box ? 'on' : ''}"></i>`; return s + '</span>'; }
   function renderBeats() {
@@ -726,16 +782,13 @@
     if (!ch || !timed()) { el.innerHTML = ''; return; }
     const live = P.playing && !P.paused && P.judge.tStart !== Infinity;
     let s = '';
-    for (let i = 0; i < ch.beats; i++) {
+    const beat = ch.barOffset + P.beat;
+    for (let i = 0; i < ch.barBeats; i++) {
       const group = i > 0 && pulse(ch, i).pos === 0;
-      const state = !live || i > P.beat ? '' : i === P.beat ? 'now' : 'past';
+      const state = !live || i > beat ? '' : i === beat ? 'now' : 'past';
       s += `<i class="${group ? 'group ' : ''}${state}"></i>`;
     }
     el.innerHTML = s;
-  }
-  function renderTargets() {
-    const J = P.judge; if (!J) return;
-    $('#targets').innerHTML = chordRow(J.ch, J);
   }
   function renderHints(ch) {
     const J = P.judge, current = ch === J.ch;
@@ -755,9 +808,11 @@
     const tset = scaleMode ? new Set(tones.map(n => n.pc)) : new Set(targets.map(n => n.label));
     $('#staff').innerHTML = N.staff(scaleMode ? info.scale : tones, {
       clef: S.clef, show, scaleMode, hit: current ? J.hit : null, targets: tset,
-      aria: symText(ch.pc, ch.q, ninth) + extensions(ch) + (scaleMode ? ' · ' + t('sc.' + info.scaleId) : '')
+      aria: symText(ch.pc, ch.q, ninth, extensions(ch)) + (scaleMode ? ' · ' + t('sc.' + info.scaleId) : '')
     });
-    $('#hints').classList.toggle('shown', show);
+    $('#hints').hidden = !show;
+    $('#stage').dataset.help = String(show);
+    $('#b-reveal').title = t(show ? 'h.hide' : scaleMode ? 'h.hiddenScale' : 'h.hidden');
     const alternatives = !scaleMode && ninth && info.alternatives.length
       ? `<small>${info.alternatives.map(id => esc(t('sc.' + id))).join(' · ')}</small>` : '';
     $('#scale').innerHTML = show
@@ -867,6 +922,7 @@
   }
   function set(k, v) {
     if (k === 'mode' && !MODES.includes(v)) return;
+    if (k === 'prog' && v !== 'custom' && !Th.PROG_ORDER.includes(v)) return;
     if (k === 'beats' && !BEATS.includes(v)) return;
     if (k === 'anticipation' && !LEADS.includes(v)) return;
     if (k === 'group') {
@@ -931,10 +987,13 @@
     } else if (k === 'anticipation') {
       renderUpper();
     } else if (k === 'beats' || k === 'group') {
-      // Mantén la posició de la roda, la tonalitat i les permutacions ja visibles.
-      const first = liveTempo ? Math.max(1, P.si + Number(P.sBeat > 0)) : 0;
-      for (const ch of P.line.slice(first)) setMeter(ch, S.beats);
-      renderBeats(); renderControls();
+      // L'agrupació i el compàs canvien a la barra següent, mai entre dos acords del mateix compàs.
+      let first = liveTempo ? Math.max(1, P.si + Number(P.sBeat > 0)) : 0;
+      while (liveTempo && P.line[first]?.barOffset) first++;
+      if (k === 'beats') P.sequence = progSeq();
+      for (const ch of P.line.slice(first)) updateMeter(ch);
+      fill();
+      renderChart(needsRoot()); renderBeats(); renderControls();
     } else if (['mode', 'source', 'quals', 'roots', 'prog', 'progKey', 'keyMode', 'custom', 'newPer'].includes(k)) {
       if (needsRoot()) {
         pause();
@@ -969,21 +1028,12 @@
       P.judge.events = playPermutation(P.line[0], A.now() + 0.03, 60 / S.bpm, Infinity);
     }
   }
-  const FIGURES = [[1, '𝅝'], [2, '𝅗𝅥'], [4, '♩'], [8, '♪'], [16, '𝅘𝅥𝅯']];
-  function renderVoice() {
-    $('#perm-voice').hidden = S.mode !== 'perm';
-    if (S.mode !== 'perm') return;
-    $('#perm-enabled').checked = S.permVoice;
-    $('#perm-rhythm').hidden = !S.permVoice;
-    $('#perm-rhythm').innerHTML = S.permDegs.map((_, i) => {
-      const options = FIGURES.map(([d, glyph]) =>
-        `<option value="${d}"${S.permRhythm[i] === d ? ' selected' : ''}>${glyph} ${esc(t('figure.' + d))}</option>`).join('');
-      return `<label>${esc(t('voice.note', { n: i + 1 }))}<select data-position="${i}">${options}</select></label>`;
-    }).join('');
-  }
   function renderControls() {
-    renderVoice();
-    seg($('#f-mode'), MODES.map(m => [m, t('mode.' + m), t('modeh.' + m)]), S.mode, v => set('mode', v), true);
+    $('#perm-voice').hidden = S.mode !== 'perm';
+    $('#perm-enabled').checked = S.permVoice;
+    $('#mode-name').textContent = t('mode.' + S.mode);
+    $('#quick-mode').innerHTML = MODES.map(m => `<option value="${m}">${esc(t('mode.' + m))}</option>`).join('');
+    $('#quick-mode').value = S.mode;
     $('#f-degs').innerHTML = DEGREES.map(d => `<button type="button" data-d="${d}" aria-pressed="${S.permDegs.includes(d)}">${d}</button>`).join('');
     seg($('#f-source'), SOURCES.map(s => [s, t('src.' + s), null, S.mode === 'scale' && s === 'srs']), S.source, v => set('source', v));
     $('#source-help').textContent = t('srch.' + S.source);
@@ -996,7 +1046,10 @@
     $('#f-keymode').value = S.keyMode;
     $('#custom-wrap').hidden = S.prog !== 'custom';
     $('#f-key').disabled = $('#f-keymode').disabled = S.prog === 'custom';
-    if (document.activeElement !== $('#f-custom')) $('#f-custom').value = S.custom;
+    if (document.activeElement !== $('#f-custom')) {
+      $('#f-custom').value = S.custom;
+      if (S.prog === 'custom') customStatus(S.custom);
+    }
     const fixed = S.source === 'prog';
     $('#qual-wrap').classList.toggle('dim', fixed); $('#roots-wrap').classList.toggle('dim', fixed);
     $('#f-qual').innerHTML = SESSION_QUALS.map(q => `<button type="button" data-q="${q}" aria-pressed="${S.quals.includes(q)}" title="${esc(t('q.' + q))}">${esc(Th.symbol(0, q, S.notation, hasNinth()).suf)}</button>`).join('');
@@ -1011,6 +1064,7 @@
     const choices = GROUPS[S.beats];
     $('#s-group').innerHTML = choices.map(g => `<option value="${g}">${g}</option>`).join('');
     $('#s-group').value = grouping(S.beats);
+    $('#s-group').dataset.wide = String(grouping(S.beats).length > 7);
     $('#s-group').disabled = untimed || choices.length === 1;
     $('#s-style').innerHTML = STYLES.map(s => `<option value="${s}">${esc(t('style.' + s))}</option>`).join('');
     $('#s-style').value = S.style;
@@ -1157,6 +1211,8 @@
     // Conserva els enllaços antics.
     const name = ['progres', 'progreso'].includes(v) ? 'progreso'
       : ['configuracio', 'ajustos', 'ajustes'].includes(v) ? 'ajustes' : 'practicar';
+    toggleMenu(false);
+    if (name !== 'practicar' && panel.open) panel.close();
     for (const s of $$('.view')) s.hidden = s.id !== 'v-' + name;
     for (const a of $$('.tabs a')) a.setAttribute('aria-current', a.dataset.v === name ? 'page' : 'false');
     document.body.dataset.view = name;
@@ -1172,8 +1228,41 @@
   for (const section of [...Object.keys(SETTINGS), 'all']) {
     $('#defaults-' + section).onclick = () => restoreSettings(section);
   }
+  const panel = $('#panel');
+  $('#b-session').onclick = () => {
+    panel.showModal();
+    panel.scrollTop = 0;
+  };
+  $('#stage-source').onclick = () => {
+    panel.showModal();
+    $('#f-source').scrollIntoView({ block: 'center' });
+    $('#f-source').querySelector('[aria-pressed=true]').focus({ preventScroll: true });
+  };
+  $('#b-close-panel').onclick = () => panel.close();
+  panel.onclick = e => {
+    if (e.target !== panel) return;
+    const rect = panel.getBoundingClientRect();
+    if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) panel.close();
+  };
+  $('#quick-mode').onchange = e => set('mode', e.target.value);
+  const menu = $('#nav-toggle'), tempo = $('#b-tempo');
+  function toggleMenu(open) { menu.setAttribute('aria-expanded', String(open)); }
+  function toggleTempo(open) {
+    tempo.setAttribute('aria-expanded', String(open));
+    $('#tempo-adjust').hidden = !open;
+    if (open) $('#bpm-slider').focus();
+  }
+  menu.onclick = () => toggleMenu(menu.getAttribute('aria-expanded') !== 'true');
+  tempo.onclick = () => toggleTempo($('#tempo-adjust').hidden);
+  $('#site-menu').onclick = () => toggleMenu(false);
+  for (const event of ['pointerdown', 'focusin']) {
+    document.addEventListener(event, e => {
+      if (!e.target.closest('.top')) toggleMenu(false);
+      if (!e.target.closest('.tempo')) toggleTempo(false);
+    });
+  }
   $('#b-play').onclick = togglePlay;
-  $('#cta-play').onclick = togglePlay;
+  $('#cta-play').onclick = () => { panel.close(); togglePlay(); };
   $('#b-stop').onclick = stop;
   $('#b-skip').onclick = skip;
   $('#b-faster').onclick = () => setBpm(S.bpm + 1);
@@ -1184,28 +1273,39 @@
   $('#w-mic').onclick = micToggle;
   $('#micnote-on').onclick = micToggle;
   $('#b-reveal').onclick = toggleHint;
-  $('#s-beats').onchange = e => set('beats', +e.target.value);
+  $('#s-beats').onchange = e => {
+    set('beats', +e.target.value);
+    if (S.source === 'prog' && S.prog === 'custom' && Th.parseProgression(S.custom, S.beats).overflow) {
+      toast(t('p.overflow', { b: S.beats }));
+    }
+  };
   $('#s-group').onchange = e => set('group', e.target.value);
   $('#s-anticipation').onchange = e => set('anticipation', e.target.value);
   $('#s-style').onchange = e => set('style', e.target.value);
   $('#f-prog').onchange = e => set('prog', e.target.value);
   $('#f-key').onchange = e => set('progKey', +e.target.value);
   $('#f-keymode').onchange = e => set('keyMode', e.target.value);
+  function customStatus(text) {
+    const r = Th.parseProgression(text, S.beats);
+    const status = $('#custom-status');
+    status.hidden = !text.trim();
+    status.textContent = r.bad.length ? t('p.bad', { x: r.bad.join(', ') })
+      : r.overflow ? t('p.overflow', { b: S.beats })
+      : t('p.ok', { n: r.chords.length });
+    return r;
+  }
   let customT = 0;
-  $('#f-custom').oninput = e => {
+  function applyCustom() {
     clearTimeout(customT);
-    customT = setTimeout(() => {
-      const r = Th.parseProgression(e.target.value);
-      $('#custom-help').textContent = r.bad.length ? t('p.bad', { x: r.bad.join(', ') }) : t('p.ok', { n: r.chords.length });
-      if (r.chords.length) set('custom', e.target.value);
-    }, 450);
+    const value = $('#f-custom').value;
+    if (customStatus(value).chords.length) set('custom', value);
+  }
+  $('#f-custom').oninput = () => {
+    clearTimeout(customT);
+    customT = setTimeout(applyCustom, 450);
   };
+  $('#f-custom').onchange = applyCustom;
   $('#perm-enabled').addEventListener('change', e => set('permVoice', e.target.checked));
-  $('#perm-rhythm').addEventListener('change', e => {
-    const rhythm = S.permRhythm.slice();
-    rhythm[+e.target.dataset.position] = +e.target.value;
-    set('permRhythm', rhythm);
-  });
   $('#f-degs').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     const d = +b.dataset.d, has = S.permDegs.includes(d);
@@ -1272,11 +1372,17 @@
   document.addEventListener('keydown', e => {
     if (e.metaKey || e.ctrlKey || e.altKey || $('dialog[open]')) return;
     const k = e.key;
+    if (k === 'Escape' && !$('#tempo-adjust').hidden) {
+      toggleTempo(false); tempo.focus(); return;
+    }
+    if (k === 'Escape' && menu.getAttribute('aria-expanded') === 'true') {
+      toggleMenu(false); menu.focus(); return;
+    }
     if (e.target === $('#bpm-slider')) {
       // Les fletxes horitzontals mouen el lliscador sense saltar cap acord.
       if (k === 'ArrowLeft' || k === 'ArrowRight') return;
     } else if (e.target.closest('input, textarea, select')) return;
-    if (k === ' ' && e.target.closest?.('.defaults, #b-about')) return;
+    if (k === ' ' && e.target.closest?.('.defaults, #b-about, #nav-toggle, #b-tempo, #b-session, #stage-source')) return;
     if (k === ' ') { e.preventDefault(); if (e.target.blur) e.target.blur(); togglePlay(); }
     else if (k === 'ArrowRight' || k === 'n' || k === 'N') skip();
     else if ((k === 'h' || k === 'H') && !e.repeat) toggleHint();

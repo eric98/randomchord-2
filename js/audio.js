@@ -343,21 +343,13 @@
 
   const swingRatio = spb => 60 / spb > 200 ? 0.6 : 0.66;
   const melodyBase = conc => 60 + conc - (conc > 6 ? 12 : 0);
-  // La marimba i el cursor comparteixen els mateixos instants absoluts.
-  A.permutationTiming = function (count, rhythm, style, t, spb, beats) {
-    // Desplacem les corxeres a contratemps sense acumular retard entre pulsacions.
+  // La marimba i el cursor avancen a corxeres. El swing només desplaça el contratemps.
+  A.permutationTiming = function (count, style, t, spb, beats) {
     const ratio = style === 'swing' ? swingRatio(spb) : 0.5;
-    const time = beat => {
-      const whole = Math.floor(beat), f = beat - whole;
-      const offset = f <= 0.5 ? 2 * f * ratio : ratio + (2 * f - 1) * (1 - ratio);
-      return t + (whole + offset) * spb;
-    };
+    const time = i => t + (Math.floor(i / 2) + (i % 2 ? ratio : 0)) * spb;
     const events = [];
-    let beat = 0;
-    for (let i = 0; i < count && beat < beats; i++) {
-      const end = Math.min(beats, beat + 4 / rhythm[i]);
-      events.push({ start: time(beat), end: time(end) });
-      beat = end;
+    for (let i = 0; i < count && i < beats * 2; i++) {
+      events.push({ start: time(i), end: time(i + 1) });
     }
     return events;
   };
@@ -386,15 +378,19 @@
       v.forEach(m => playPad(m, t, beats * spb, 1));
       return;
     }
-    // El baix de swing s’apropa a l’acord següent una sola vegada, al final del compàs.
+    // El baix de swing s’apropa al següent acord al final del tram que li correspon.
     const line = s === 'swing' ? walk(info, conc, nextConc, beats, st.bassPrev) : null;
     st.bassPrev = line ? line.at(-1) : root;
     let offset = 0;
     for (const length of groups) {
       const start = t + offset * spb;
       const accent = offset === 0 ? 1 : 0.9;
-      const low = (m, b, d, gain) => playBass(m, start + b * spb, Math.min(d, length - b) * spb, gain);
-      const chord = (b, d, gain) => v.forEach(m => playKeys(m, start + b * spb, d * spb, gain));
+      const low = (m, b, d, gain) => {
+        if (b < length) playBass(m, start + b * spb, Math.min(d, length - b) * spb, gain);
+      };
+      const chord = (b, d, gain) => {
+        if (b < length) v.forEach(m => playKeys(m, start + b * spb, Math.min(d, length - b) * spb, gain));
+      };
       if (s === 'swing' || s === 'bossa') {
         const swing = s === 'swing';
         if (swing) {

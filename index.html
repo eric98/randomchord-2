@@ -16,13 +16,11 @@
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Logotip de RandomChord al centre d’un pentagrama.">
-<meta name="theme-color" content="#2236c9">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232236c9'/%3E%3Ccircle cx='10' cy='23' r='3.4' fill='%23fff'/%3E%3Ccircle cx='15' cy='18' r='3.4' fill='%23fff'/%3E%3Ccircle cx='20' cy='13' r='3.4' fill='%23fff'/%3E%3Ccircle cx='25' cy='8' r='3.4' fill='%23e8f55c'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap">
-<link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Noto+Music&display=swap">
-<link rel="stylesheet" href="css/app.css?v=15">
+<meta name="theme-color" content="#060e32">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230408bb'/%3E%3Ccircle cx='10' cy='23' r='3.4' fill='%23fff'/%3E%3Ccircle cx='15' cy='18' r='3.4' fill='%23fff'/%3E%3Ccircle cx='20' cy='13' r='3.4' fill='%23fff'/%3E%3Ccircle cx='25' cy='8' r='3.4' fill='%23fff100'/%3E%3C/svg%3E">
+<link rel="preload" href="assets/NotoSans-Black.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/NotoSans-CondensedBlack.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/app.css?v=17">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -41,9 +39,16 @@
 
 <header class="top">
   <a class="brand" href="#practicar" aria-label="RandomChord">
-    <svg viewBox="0 0 32 32" class="logo" aria-hidden="true"><rect width="32" height="32" rx="8" class="lg-bg"/><circle cx="10" cy="23" r="3.4" class="lg-d"/><circle cx="15" cy="18" r="3.4" class="lg-d"/><circle cx="20" cy="13" r="3.4" class="lg-d"/><circle cx="25" cy="8" r="3.4" class="lg-a"/></svg>
+    <svg class="brand-mark" viewBox="0 0 74 34" aria-hidden="true">
+      <circle cx="7" cy="27" r="6"/><circle cx="27" cy="20" r="6"/>
+      <circle cx="47" cy="13" r="6"/><circle cx="67" cy="6" r="6"/>
+    </svg>
     <span>RandomChord</span>
   </a>
+  <button id="nav-toggle" type="button" aria-controls="site-menu" aria-expanded="false" data-aria="nav.sections">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20M2 12h20M2 19h20" stroke="currentColor" stroke-width="3"/></svg>
+  </button>
+  <div id="site-menu">
   <nav class="tabs" data-aria="nav.sections" aria-label="Seccions">
     <a href="#practicar" data-v="practicar" data-i18n="nav.practice">Practicar</a>
     <a href="#progres" data-v="progreso" data-i18n="nav.progress">Progrés</a>
@@ -51,77 +56,66 @@
   </nav>
   <div class="streak" id="streak" title="Dies seguits practicant"><svg><use href="#i-flame"/></svg><b id="streak-n">0</b></div>
   <button type="button" class="about-btn" id="b-about" aria-haspopup="dialog" aria-controls="dlg-about" aria-label="Què és RandomChord?" data-aria="about.title" data-title="about.title">?</button>
+  </div>
 </header>
 
 <main>
 <!-- ============ PRACTICAR ============ -->
 <section id="v-practicar" class="view">
-  <div class="pgrid">
-    <div class="stagecol">
-      <div class="stage" id="stage">
-        <p role="status" id="no-roots" data-i18n="p.min1r" hidden>Tria una fonamental a Sessió per començar.</p>
-        <div class="stage-head">
-          <strong id="stage-source"></strong>
-          <button class="link" id="b-reveal" aria-controls="staff scale"><svg><use href="#i-eye"/></svg><span id="hint-action" data-i18n="h.reveal">Mostra l’ajuda (H)</span></button>
-        </div>
-        <div class="music">
-          <div class="count" id="count"></div>
-          <div class="chordwrap" aria-live="polite" aria-atomic="true">
-            <div class="chord" id="chord"></div>
-            <div class="chord-guide" id="chord-guide"></div>
-            <div class="cardinfo" id="cardinfo"></div>
-          </div>
-          <div class="hints" id="hints" role="group" data-aria="h.staff" aria-label="Pentagrama">
-            <div id="staff" class="staffbox"></div>
-            <p class="scale" id="scale"></p>
-          </div>
-        </div>
-        <div class="beats" id="beats"></div>
-        <div class="perm-row" id="targets"></div>
-        <div class="perm-row" id="next-perm"></div>
-        <div class="listening" id="listening">
-          <div class="ear" id="ear">
-            <div class="ear-l">
-              <svg class="ear-ic"><use href="#i-ear"/></svg>
-              <div class="heard"><b id="heard">—</b><span id="heard-c"></span></div>
-              <div class="tuner" aria-hidden="true"><span></span><i id="needle" class="idle"></i></div>
-            </div>
-          </div>
-          <button class="tbtn" id="b-listen" data-aria="k.l" aria-label="Escolta l’acord" data-title="k.l" title="Escolta l’acord"><svg><use href="#i-speaker"/></svg></button>
-          <button class="micbtn" id="b-mic" type="button" aria-label="Micròfon" data-aria="s.device" aria-pressed="false">
-            <svg aria-hidden="true"><use href="#i-mic"/></svg>
-            <i class="lvl" aria-hidden="true"><i id="lvl"></i></i>
-          </button>
-        </div>
-        <div class="cta" id="cta">
-          <button class="big-play" id="cta-play"><svg><use href="#i-play"/></svg><span data-i18n="cta.start">Començar</span></button>
-          <p id="cta-sub" data-i18n="cta.sub">Espai per començar o fer pausa · un compàs d’entrada</p>
-        </div>
+  <div class="practice-head">
+    <label class="mode-picker drop">
+      <span id="mode-name" aria-hidden="true"></span>
+      <select id="quick-mode" data-aria="p.mode"></select>
+    </label>
+    <button id="stage-source" type="button" aria-haspopup="dialog" aria-controls="panel"></button>
+    <button type="button" id="b-session" class="drop" aria-haspopup="dialog" aria-controls="panel"><span data-i18n="p.title">Sessió</span></button>
+  </div>
+  <div id="chart" class="chart" role="list" data-aria="p.prog"></div>
+  <div class="stage" id="stage">
+    <p role="status" id="no-roots" data-i18n="p.min1r" hidden>Tria una fonamental a Sessió per començar.</p>
+    <button type="button" id="b-reveal" aria-controls="hints" aria-keyshortcuts="H" aria-labelledby="hint-action">
+      <span data-i18n="h.short">Ajuda</span> <kbd>H</kbd>
+      <span id="hint-action" class="sr-only"></span>
+    </button>
+    <div class="music">
+      <div class="count" id="count"></div>
+      <div class="chordwrap" aria-live="polite" aria-atomic="true">
+        <div class="chord-slot"><div class="chord" id="chord" role="img"></div></div>
+        <div class="guide-slot"><div class="chord-guide" id="chord-guide"></div></div>
+        <div class="cardinfo" id="cardinfo"></div>
       </div>
-
-      <section class="perm-voice" id="perm-voice" hidden>
-        <div class="voice-head">
-          <label class="check"><input type="checkbox" id="perm-enabled"><b data-i18n="voice.title">Instrument guia</b></label>
-        </div>
-        <span class="mini" data-i18n="voice.free">Toca els graus en ordre, amb el ritme que vulguis.</span>
-        <div id="perm-rhythm"></div>
-      </section>
-
-      <div class="micnote" id="micnote" hidden>
-        <svg><use href="#i-mic"/></svg>
-        <div><b data-i18n="mic.title">Toca amb el teu instrument</b>
-        <p data-i18n="mic.body">Toca les notes d’una en una. Fes servir auriculars perquè el micròfon només capti el teu instrument. L’àudio es processa al dispositiu.</p></div>
-        <button class="btn primary" id="micnote-on" data-i18n="mic.on">Activa el micròfon</button>
+      <div class="hints" id="hints" role="group" data-aria="h.staff" aria-label="Pentagrama">
+        <div id="staff" class="staffbox"></div>
+        <p class="scale" id="scale"></p>
       </div>
-
     </div>
-
-    <aside class="panel" id="panel">
-      <h2 data-i18n="p.title">Sessió</h2>
-      <div class="field">
-        <label data-i18n="p.mode">Mode</label>
-        <div class="seg col" id="f-mode"></div>
+    <div class="beats" id="beats"></div>
+  </div>
+  <div class="listening" id="listening">
+    <div class="ear" id="ear">
+      <div class="ear-l">
+        <svg class="ear-ic"><use href="#i-ear"/></svg>
+        <div class="heard"><b id="heard">—</b><span id="heard-c"></span></div>
+        <div class="tuner" aria-hidden="true"><span></span><i id="needle" class="idle"></i></div>
       </div>
+    </div>
+    <button class="tbtn" id="b-listen" data-aria="k.l" aria-label="Escolta l’acord" data-title="k.l" title="Escolta l’acord"><svg><use href="#i-speaker"/></svg></button>
+    <button class="micbtn" id="b-mic" type="button" aria-label="Micròfon" data-aria="s.device" aria-pressed="false">
+      <svg aria-hidden="true"><use href="#i-mic"/></svg>
+      <i class="lvl" aria-hidden="true"><i id="lvl"></i></i>
+    </button>
+    <label class="guide-switch" id="perm-voice" hidden>
+      <span data-i18n="voice.title">Instrument guia</span>
+      <input type="checkbox" id="perm-enabled" role="switch">
+    </label>
+  </div>
+
+  <dialog class="dlg panel" id="panel" aria-labelledby="panel-title">
+    <div class="panel-head">
+      <h2 id="panel-title" data-i18n="p.title">Sessió</h2>
+      <button type="button" id="b-close-panel" data-aria="about.close" autofocus><svg><use href="#i-x"/></svg></button>
+    </div>
+    <div class="fields">
       <div class="field" id="degs-wrap">
         <label id="degs-title" data-i18n="p.degs">Graus que es demanen</label>
         <div class="chips" id="f-degs" role="group" aria-labelledby="degs-title"></div>
@@ -141,8 +135,9 @@
         </div>
         <div id="custom-wrap">
           <label for="f-custom" data-i18n="prog.custom">Progressió personalitzada</label>
-          <textarea id="f-custom" rows="3" spellcheck="false"></textarea>
-          <p class="help" id="custom-help" data-i18n="p.customhelp">Separa els acords amb espais o | (p. ex. Dm7 G7 | Cmaj7). Accepta maj7, m7, 7, ø, 7♭9, m9♭5, 7♯5♭9, mMaj9.</p>
+          <textarea id="f-custom" rows="3" aria-describedby="custom-help custom-status" placeholder="Dm7 G7 | Cmaj7 | Cm7 F7 | Bbmaj7" spellcheck="false"></textarea>
+          <p class="help" id="custom-help" data-i18n="p.customhelp">Separa els compassos amb | i els acords d’un mateix compàs amb espais. Sense |, cada acord ocupa un compàs.</p>
+          <p class="help" id="custom-status" role="status" hidden></p>
         </div>
       </div>
       <div class="field" id="qual-wrap">
@@ -159,8 +154,18 @@
         <div class="seg" id="f-advance" aria-describedby="advance-help"></div>
         <div class="help" id="advance-help"><b data-i18n="adv.tempo">Normal</b> <span data-i18n="advh.tempo">L’acord canvia quan s’acaben els temps assignats.</span><b data-i18n="adv.complete">Fàcil</b> <span data-i18n="advh.complete">L’acord es manté fins que n’encertes totes les notes.</span></div>
       </div>
-    </aside>
-  </div>
+      <div class="micnote" id="micnote" hidden>
+        <svg><use href="#i-mic"/></svg>
+        <div><b data-i18n="mic.title">Toca amb el teu instrument</b>
+        <p data-i18n="mic.body">Toca les notes d’una en una. Fes servir auriculars perquè el micròfon només capti el teu instrument. L’àudio es processa al dispositiu.</p></div>
+        <button class="btn primary" id="micnote-on" data-i18n="mic.on">Activa el micròfon</button>
+      </div>
+      <div class="cta" id="cta">
+        <button class="big-play" id="cta-play"><svg><use href="#i-play"/></svg><span data-i18n="cta.start">Començar</span></button>
+        <p id="cta-sub" data-i18n="cta.sub">Espai per començar o fer pausa · un compàs d’entrada</p>
+      </div>
+    </div>
+  </dialog>
 </section>
 
 <!-- ============ PROGRÉS ============ -->
@@ -261,7 +266,7 @@
       </div>
       <label for="s-anticipation" data-i18n="s.anticipation">Anticipació del següent acord</label>
       <select id="s-anticipation"></select>
-      <p class="help" data-i18n="s.anticipationHelp">A Normal, el xifrat gran, els graus o l’escala i el pentagrama s’avancen al canvi d’acord. Les files Actual i Següent sempre segueixen el so.</p>
+      <p class="help" data-i18n="s.anticipationHelp">A Normal, l’acord següent i els graus o l’escala apareixen en lila. La barra de la guia s’amaga i el groc continua marcant l’acord que sona.</p>
     </div>
     <div class="card">
       <div class="setting-head">
@@ -304,8 +309,10 @@
   <button class="tbtn" id="b-skip" data-aria="k.next" aria-label="Salta l’acord" data-title="k.next" title="Salta l’acord"><svg><use href="#i-skip"/></svg></button>
   <div class="tempo">
     <button class="tbtn sm" id="b-slower" data-aria="tr.slower" aria-label="Més lent">−</button>
-    <div class="bpm"><output id="bpm" for="bpm-slider">80</output><span>bpm</span></div>
+    <button class="bpm" id="b-tempo" type="button" aria-controls="tempo-adjust" aria-expanded="false"><span id="bpm">80</span><span>bpm</span></button>
+    <div id="tempo-adjust" hidden>
     <input id="bpm-slider" type="range" min="30" max="260" step="1" value="80" aria-label="Tempo (bpm)">
+    </div>
     <button class="tbtn sm" id="b-faster" data-aria="tr.faster" aria-label="Més ràpid">+</button>
   </div>
   <div class="transport-options">
@@ -370,12 +377,12 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="js/i18n.js?v=16"></script>
-<script src="js/theory.js?v=11"></script>
+<script src="js/i18n.js?v=18"></script>
+<script src="js/theory.js?v=12"></script>
 <script src="js/srs.js"></script>
-<script src="js/audio.js?v=10"></script>
+<script src="js/audio.js?v=11"></script>
 <script src="js/pitch.js"></script>
 <script src="js/notation.js?v=11"></script>
-<script src="js/app.js?v=18"></script>
+<script src="js/app.js?v=20"></script>
 </body>
 </html>
