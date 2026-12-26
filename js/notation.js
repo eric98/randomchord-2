@@ -25,8 +25,9 @@
     const D0 = root.l + 7 * oct - (highest > bottom + 13 ? 7 : 0);
     const y = D => top + 4 * gap - (D - bottom) * gap / 2;
     // Totes les escales comparteixen el mateix espai, fins a les nou notes de la Bebop.
-    const width = st.scaleMode ? 286 : 176;
-    let s = `<svg viewBox="0 -4 ${width} 110" class="staff" role="img" aria-label="${st.aria || ''}">`;
+    const width = st.paired ? 344 : st.scaleMode ? 286 : 176;
+    const viewBox = st.paired ? `0 6 ${width} 88` : `0 -4 ${width} 110`;
+    let s = `<svg viewBox="${viewBox}" class="staff" role="img" aria-label="${st.aria || ''}">`;
     for (let i = 0; i < 5; i++) s += `<line x1="6" x2="${width - 6}" y1="${top + i * gap}" y2="${top + i * gap}" class="sl"/>`;
     // Fa3 a la quarta línia i Sol4 a la segona.
     s += bass
@@ -36,13 +37,22 @@
     // L’escala es llegeix d’esquerra a dreta. Cada nota té les seves línies addicionals.
     if (st.scaleMode) {
       if (st.show) notes.forEach((n, i) => {
-        n.x = 59 + i * (width - 78) / (notes.length - 1);
+        n.x = st.paired ? 59 + Math.floor(i / 2) * 74 + (i % 2) * 44
+          : 59 + i * (width - 78) / (notes.length - 1);
         n.ax = n.x - 13;
         // Per exemple, en la bebop de sol, el fa♮ anul·la el fa♯ anterior.
         n.natural = !n.a && notes[i - 1]?.D === n.D && notes[i - 1].a;
         for (let d = bottom - 2; d >= n.D; d -= 2) s += ledger(d, n.x);
         for (let d = bottom + 10; d <= n.D; d += 2) s += ledger(d, n.x);
-        s += note(n, st.targets.has(n.pc) ? 'nh' : 'nh passing');
+        if (st.paired && i % 2) {
+          // La lligadura passa per sota dels dos caps i de l’alteració de destí.
+          const a = notes[i - 1], from = y(a.D) + 8, to = y(n.D) + 8;
+          const low = Math.max(from, to) + 8.5;
+          s += `<path class="pair-arrow" d="M${a.x + 2} ${from}C${a.x + 12} ${low} ${n.x - 12} ${low} ${n.x - 2} ${to}m-6 1 6 -1 -1 6"/>`;
+        }
+        // A la disminuïda la pulsació és la segona nota de pujada i la primera de baixada.
+        const bright = st.paired ? i % 2 === (st.paired === 'up' ? 1 : 0) : st.targets.has(n.pc);
+        s += note(n, bright ? 'nh' : 'nh passing');
       });
       return s + '</svg>';
     }
@@ -60,7 +70,7 @@
     }
     const visible = notes.filter(n => st.show || st.hit?.has(n.label));
     if (!visible.length) return s + '</svg>';
-    for (let D = bottom - 2; D >= visible.at(-1).D; D -= 2) s += ledger(D);
+    for (let D = bottom - 2; D >= visible[visible.length - 1].D; D -= 2) s += ledger(D);
     for (let D = bottom + 10; D <= visible[0].D; D += 2) s += ledger(D);
     function ledger(D, x = cx) {
       return `<line x1="${x - 10}" x2="${x + 11}" y1="${y(D)}" y2="${y(D)}" class="sl"/>`;

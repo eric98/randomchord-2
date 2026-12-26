@@ -1,0 +1,63 @@
+/* SPDX-FileCopyrightText: 2026 Eric G.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+/* Els quatre desplegables del faristol comparteixen la paleta del mesclador. */
+#quick-mode-toggle[aria-expanded=true] { color: var(--lemon) }
+.transport-options .picker-toggle {
+  display: flex; align-items: center; justify-content: center; gap: .4em;
+  background: var(--paper); color: var(--night); border: 2px solid; border-radius: 5px;
+  line-height: 1.15; white-space: nowrap; padding: .2em .35em; min-height: 2em;
+}
+.transport-options .picker-toggle::after {
+  content: ""; flex: none; border: .22em solid transparent; border-bottom: .32em solid; border-top: 0;
+}
+.transport-options .picker-toggle:disabled { opacity: .6; cursor: default }
+.transport-options .picker-toggle:enabled:hover { color: var(--cobalt) }
+.transport-options .picker-toggle[aria-expanded=true] { background: var(--cobalt); border-color: var(--cobalt); color: var(--paper) }
+#s-beats-toggle { flex: 1 0 auto }
+#s-group-toggle { flex: 1.4 0 auto }
+#s-style-toggle { flex: 2 0 auto }
+.picker-popup {
+  --width: 240px; --inset: calc(8px + var(--left));
+  position: fixed; z-index: 6;
+  left: clamp(var(--inset), var(--anchor), 100vw - var(--width) - var(--right) - 8px);
+  width: min(var(--width), 100vw - var(--inset) - var(--right) - 8px);
+  display: flex; flex-direction: column; padding: 6px 10px 10px;
+  color-scheme: light; background: var(--paper); color: var(--night); border: 2px solid;
+  border-radius: 5px; box-shadow: 0 6px 18px #0003; font: 600 16px/1.3 var(--f);
+}
+#picker-title {
+  padding: 6px 6px 10px; margin-bottom: 6px; border-bottom: 1px solid #06071c44;
+  font: 900 24px/1 var(--condensed);
+}
+#picker-list { display: grid; gap: 2px; overflow-y: auto; overscroll-behavior: contain }
+#picker-list [role=option] {
+  display: flex; align-items: center; justify-content: space-between; gap: .5em;
+  padding: 6px 10px; min-height: 42px; cursor: pointer; border-radius: 3px;
+}
+#picker-list [aria-selected=true]::after {
+  content: ""; width: .32em; height: .64em; border: solid currentColor; border-width: 0 .15em .15em 0;
+  transform: translateY(-.1em) rotate(45deg);
+}
+#picker-list .highlight { background: var(--cobalt); color: var(--paper) }
+@media (hover: hover) {
+  #picker-list [role=option]:hover:not(.highlight) { background: #e2e4ff; color: var(--cobalt) }
+}
+.picker-popup[data-picker=s-beats] #picker-list {
+  grid-auto-flow: column; grid-template-rows: repeat(var(--rows), auto); grid-auto-columns: 1fr;
+}
+@media (max-width: 979px), (max-height: 540px) {
+  .transport-options .picker-toggle { min-height: 2.5em; border-width: 1.5px }
+}
+@media (max-width: 699px) and (orientation: portrait), (max-width: 479px) {
+  .transport-options .picker-toggle { min-height: 2.2em; font-size: .95em; padding-inline: .12em }
+}
+@media (min-width: 480px) and (max-height: 540px) {
+  .transport-options .picker-toggle { min-height: 2em; font-size: .94em; padding-inline: .15em }
+  .picker-popup { --width: 340px; padding: 4px 8px 8px; font-size: 15px }
+  #picker-title { padding-block: 4px 6px; font-size: 21px }
+  #picker-list [role=option] { min-height: 34px }
+  .picker-popup:not([data-picker=quick-mode]) #picker-list {
+    grid-auto-flow: column; grid-template-rows: repeat(var(--rows), auto); grid-auto-columns: 1fr;
+  }
+}

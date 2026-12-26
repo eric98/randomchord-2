@@ -77,10 +77,9 @@
     return pre + deg;
   }
 
-  // Calcula les notes, les tensions i l’escala en el to escrit de l’instrument.
-  function chordInfo(pc, q, chooseScale) {
+  // Calcula les notes, les tensions i l’escala a partir de la fonamental indicada.
+  function chordInfo(pc, q, chooseScale, root = spellRoot(pc, q)) {
     const Q = QUALITIES[q];
-    const root = spellRoot(pc, q);
     const mk = ([deg, s]) => { const n = spellInterval(root, deg, s); return { deg, semis: s, label: degLabel(deg, s), name: noteName(n), l: n.l, a: n.a, pc: n.pc }; };
     const tones = Q.tones.map(mk);
     const tens = Q.tens.map(mk);
@@ -89,25 +88,23 @@
     // En un dominant amb ♭9, la baixada bebop també passa per la novena menor.
     const scale = SCALES[scaleId].map(interval =>
       mk(scaleId === 'bebop' && q === '7b9' && interval[0] === 2 ? [2, 1] : interval));
-    return { pc: root.pc, q, root, rootName: LETTERS[root.l], rootAcc: ACC[root.a], tones, tens, scale, scaleId, alternatives };
+    const info = { pc: root.pc, q, root, rootName: LETTERS[root.l], rootAcc: ACC[root.a], tones, tens, scale, scaleId, alternatives };
+    if (scaleId === 'dimHW') {
+      // Mateixes parelles al pentagrama i al solo. En baixar partim de l’octava superior.
+      const [one, flatTwo, sharpTwo, three, sharpFour, five, six, seven] = scale;
+      info.dimPairs = {
+        up: [[one, flatTwo], [sharpTwo, three], [sharpFour, five], [six, seven]],
+        down: [[mk([8, 12]), seven], [six, five], [sharpFour, three], [sharpTwo, flatTwo]]
+      };
+    }
+    return info;
   }
-  function symbol(pc, q, style, ninth = false) {
-    const Q = QUALITIES[q]; const r = spellRoot(pc, q);
+  function symbol(pc, q, style, ninth = false, r = spellRoot(pc, q)) {
+    const Q = QUALITIES[q];
     const [jazz, letters] = ninth && NINTH[q] ? NINTH[q] : [Q.jazz, Q.txt];
     return { root: LETTERS[r.l], acc: ACC[r.a], suf: style === 'letters' ? letters : jazz };
   }
-  function symbolText(pc, q, style, ninth) { const s = symbol(pc, q, style, ninth); return s.root + s.acc + s.suf; }
-
-  // ---- Progressions amb graus relatius a la tònica ----
-  const PROGS = {
-    'ii-V-I': [[2, 'm7'], [7, '7'], [0, 'maj7']],
-    'ii-V-i': [[2, 'm7b5'], [7, '7'], [0, 'mMaj7']],
-    blues: [[0, '7'], [5, '7'], [0, '7'], [7, 'm7'], [0, '7'], [5, '7'], [5, '7'], [0, '7'], [9, '7'], [2, 'm7'], [7, '7'], [0, '7'], [9, '7'], [2, 'm7'], [7, '7']],
-    rhythm: [[0, '6'], [9, 'm7'], [2, 'm7'], [7, '7'], [4, 'm7'], [9, '7'], [2, 'm7'], [7, '7'], [7, 'm7'], [0, '7'], [5, 'maj7'], [5, 'm7'], [4, 'm7'], [9, '7'], [2, 'm7'], [7, '7']],
-    thirds: [[7, '7'], [0, 'maj7'], [3, '7'], [8, 'maj7'], [11, '7'], [4, 'maj7']],
-    turnaround: [[0, 'maj7'], [9, '7'], [2, 'm7'], [7, '7'], [4, 'm7'], [9, '7'], [2, 'm7'], [7, '7']]
-  };
-  const PROG_ORDER = ['ii-V-I', 'ii-V-i', 'blues', 'rhythm', 'turnaround', 'thirds'];
+  function symbolText(pc, q, style, ninth, root) { const s = symbol(pc, q, style, ninth, root); return s.root + s.acc + s.suf; }
 
   // ---- Interpretació del xifrat introduït per l’usuari ----
   const SUFFIX = [
@@ -136,7 +133,7 @@
     if (!m) return null;
     const l = LETTERS.indexOf(m[1].toUpperCase());
     const a = m[2] === 'b' || m[2] === '♭' ? -1 : m[2] ? 1 : 0;
-    const suf = m[3].replaceAll('♭', 'b').replaceAll('♯', '#').replace(/\/.*$/, '').replace(/\s/g, '');
+    const suf = m[3].replace(/♭/g, 'b').replace(/♯/g, '#').replace(/\/.*$/, '').replace(/\s/g, '');
     // Admet també el xifrat que apareix a la pràctica, com C7♭9(♭13).
     const extra = /\((b13|#11)\)$/.exec(suf);
     const base = extra ? suf.slice(0, extra.index) : suf;
@@ -152,19 +149,47 @@
     }
     return null;
   }
+  // Conservem el xifrat i el format de la progressió mentre l’usuari l’edita.
+  function transposeProgression(text, offset) {
+    const shift = mod(offset, 12);
+    if (!shift) return text;
+    return text.replace(/[^\s,|{}]+/g, token => {
+      // La barra de 6/9 forma part del sufix. Un baix explícit també s’ha de transposar.
+      const parts = /^([A-Ga-g][b#♭♯]?)([^/]*(?:6\/9)?)(?:\/([A-Ga-g][b#♭♯]?))?$/.exec(token);
+      if (!parts) return token;
+      const [, root, suffix, bass] = parts;
+      const chord = parseChord(root + suffix);
+      if (!chord) return token;
+      const pc = mod(chord.pc + shift, 12);
+      const name = noteName(spellRoot(pc, chord.q)) + suffix;
+      if (!bass) return name;
+      // En una inversió, el baix conserva la grafia del grau (C/E passa a D/F♯).
+      const bassPc = mod(parseChord(bass).pc + shift, 12);
+      // L’editor només admet alteracions simples.
+      const tone = chordInfo(pc, chord.q).tones.find(n => n.pc === bassPc && Math.abs(n.a) <= 1);
+      return name + '/' + noteName(tone || spellRoot(bassPc, 'maj7'));
+    });
+  }
   // Amb barres, els acords entre dues barres comparteixen compàs.
   // Sense barres conservem les rodes antigues, amb un compàs per acord.
   function parseProgression(text, beats = Infinity) {
     const source = String(text || '').trim().replace(/^\{(.*)\}$/s, '$1');
     const limit = Number.isInteger(beats) && beats > 0 ? beats : Infinity;
     const bars = [], bad = [];
-    let overflow = false;
+    let overflow = false, previous = null;
     for (const part of source.split(source.includes('|') ? '|' : /[\s,]+/)) {
       const bar = [];
       for (const token of part.split(/[\s,]+/).filter(Boolean)) {
+        // El signe % conserva una casella pròpia i allarga l’últim acord, fins i tot entre compassos.
+        if (token === '%' && previous) {
+          bar.push({ ...previous, repeat: true });
+          continue;
+        }
         const chord = parseChord(token);
-        if (chord) bar.push(chord);
-        else bad.push(token);
+        if (chord) {
+          bar.push(chord);
+          previous = chord;
+        } else bad.push(token);
       }
       // Si s'escurça el compàs, conservem tots els acords amb un mínim d'un temps.
       if (bar.length > limit) overflow = true;
@@ -173,8 +198,44 @@
     return { bars, chords: bars.flat(), bad, overflow };
   }
 
+  // Conservem la lletra de cada grau en transposar les terceres (G♯, E, C en do).
+  function majorThirds(dominants) {
+    const chord = name => ({ ...parseChord(name), degree: LETTERS.indexOf(name[0]) + 1 });
+    const bars = [[chord('G#maj7')], [chord('Emaj7')], [chord('Cmaj7')]];
+    if (dominants) {
+      bars[0].push(chord('B7'));
+      bars[1].push(chord('G7'));
+      bars.push(['Dm7', 'G7'].map(name => ({ ...chord(name), inNextKey: true })));
+    } else bars.push([{ ...bars[2][0], repeat: true }]);
+    return bars;
+  }
+  // La franja i el motor resolen cada acord respecte a la mateixa tonalitat.
+  function progressionChord(item, key, nextKey) {
+    if (key == null) return item; // La progressió personalitzada ja està escrita en el seu to.
+    const tonic = item.inNextKey ? nextKey : key;
+    const pc = mod(tonic + item.pc, 12);
+    // Preferim una fonamental natural a E♯, B♯ o F𝄪.
+    if (!item.degree || NAT.includes(pc)) return { ...item, pc };
+    const root = spellInterval(spellRoot(tonic, 'maj7'), item.degree, item.pc);
+    return { ...item, pc, root };
+  }
+
+  // A Rhythm changes, la segona A reposa a la tònica abans del pont de dominants.
+  const rhythmA = 'C6 Am7 | Dm7 G7 | Em7 A7 | Dm7 G7 | Gm7 C7 | Fmaj7 Fm7';
+  const turnaroundA = rhythmA + ' | Em7 A7 | Dm7 G7';
+  const rhythmB = 'E7 | % | A7 | % | D7 | % | G7 | %';
+  const PROGS = {
+    'ii-V-I': parseProgression('Dm7 | G7 | Cmaj7 | %').bars,
+    'ii-V-i': parseProgression('Dm7b5 | G7 | CmMaj7 | %').bars,
+    blues: parseProgression('C7 | F7 | C7 | Gm7 C7 | F7 | F7 | C7 | A7 | Dm7 | G7 | C7 A7 | Dm7 G7').bars,
+    rhythm: parseProgression([turnaroundA, rhythmA + ' | C6 | %', rhythmB, turnaroundA].join(' | ')).bars,
+    thirds: majorThirds(false),
+    thirdsDom: majorThirds(true)
+  };
+  const PROG_ORDER = Object.keys(PROGS);
+
   // Ordre de les fonamentals al mapa d’acords segons el cicle de quartes.
   const FOURTHS = [0, 5, 10, 3, 8, 1, 6, 11, 4, 9, 2, 7];
 
-  window.Theory = { LETTERS, NAT, ACC, QUALITIES, QUALITY_ORDER, SCALES, PROGS, PROG_ORDER, FOURTHS, mod, chordInfo, symbol, symbolText, spellRoot, noteName, parseChord, parseProgression };
+  window.Theory = { LETTERS, NAT, ACC, QUALITIES, QUALITY_ORDER, SCALES, PROGS, PROG_ORDER, FOURTHS, mod, chordInfo, symbol, symbolText, spellRoot, noteName, parseChord, transposeProgression, parseProgression, progressionChord };
 })();

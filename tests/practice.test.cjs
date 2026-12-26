@@ -11,7 +11,8 @@ const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const html = read('index.html');
 
 // Executa els scripts reals amb un rellotge controlat i sense obrir dispositius.
-function setup(settings = {}, sampleRate = 48000, storage = new Map([['rc2.settings', JSON.stringify(settings)]])) {
+function setup({ skipCountIn = false, ...settings } = {}, sampleRate = 48000,
+               storage = new Map([['rc2.settings', JSON.stringify(settings)]]), legacy = false) {
   const elements = new Map();
   const intervals = new Map(), timers = new Map(), sounds = [];
   let time = 0, id = 0, frame;
@@ -55,13 +56,14 @@ function setup(settings = {}, sampleRate = 48000, storage = new Map([['rc2.setti
     createDynamicsCompressor() { return { ...this.createGain(), threshold: param(), ratio: param(), attack: param(), release: param() }; }
     createBuffer() { return { getChannelData: () => [] }; }
     createConvolver() { return this.createGain(); }
+    createWaveShaper() { return this.createGain(); }
     createBufferSource() {
       let note;
       return { ...this.createGain(), start(t) { note = { t }; sounds.push(note); }, stop() { note.end = time / 1000; } };
     }
     createMediaStreamSource() { return this.createGain(); }
     createAnalyser() {
-      return { getFloatTimeDomainData(buf) {
+      return { connect() {}, disconnect() {}, getFloatTimeDomainData(buf) {
         for (let i = 0; i < buf.length; i++) {
           const phase = 2 * Math.PI * ctx.frequency * (time / 1000 + i / sampleRate);
           buf[i] = ctx.amplitude * (Math.sin(phase) + 0.3 * Math.sin(2 * phase));
@@ -90,7 +92,29 @@ function setup(settings = {}, sampleRate = 48000, storage = new Map([['rc2.setti
     setTimeout(fn, ms) { timers.set(++id, { fn, due: time + ms }); return id; }, clearTimeout: k => timers.delete(k)
   });
   ctx.window = ctx;
+  if (legacy) {
+    vm.runInContext('delete Object.hasOwn; delete Array.prototype.at; delete String.prototype.replaceAll;', ctx);
+    for (const id of ['panel', 'dlg-about', 'dlg-confirm', 'dlg-welcome']) {
+      const dialog = el(id);
+      delete dialog.showModal; delete dialog.close;
+      dialog.setAttribute = (name, value) => { dialog[name] = name === 'open' || value; };
+      dialog.querySelectorAll = () => [];
+      dialog.removeAttribute = name => { delete dialog[name]; };
+      dialog.dispatchEvent = event => dialog['on' + event.type]?.();
+    }
+    const queryAll = document.querySelectorAll;
+    document.querySelectorAll = s => s === 'dialog' ? ['panel', 'dlg-about', 'dlg-confirm', 'dlg-welcome'].map(el) : queryAll(s);
+    ctx.Event = Event;
+    const guide = el('chord-guide');
+    delete guide.replaceChildren;
+    guide.append = (...children) => guide.children.push(...children);
+  }
   for (const [, file] of html.matchAll(/<script src="([^"]+)"/g)) vm.runInContext(read(file.split("?")[0]), ctx, { filename: file });
+  // Per mesurar des del primer acord, saltem el compte d’entrada només al simulador.
+  if (skipCountIn) {
+    const start = ctx.AudioEngine.start;
+    ctx.AudioEngine.start = (...args) => { ctx.RC.P.countIn = 0; return start(...args); };
+  }
   function tick(ms) {
     for (let i = 0; i < ms; i++) {
       time++;
@@ -175,16 +199,38 @@ test('El compàs d’entrada no puntua i la detecció tardana s’assigna a l’
 test('Transposició en si bemoll i repàs amb ajuda', async () => {
   const { ctx, play, stop, onNote, P } = setup({ ...fixed, instr: 'Bb', hints: 'always' });
   await play();
-  for (const m of [58, 62, 65, 69]) onNote(m, 'midi');
+  for (const m of [60, 64, 67, 71]) onNote(m, 'midi');
   assert.equal(P.judge.hit.size, 4);
   stop();
   assert.equal(ctx.SRS.history.sessions[0].assisted, 1);
   assert.equal(ctx.SRS.get('arp', 'maj7', 0).box, 1);
 });
 
+test('El metrònom i el compàs d’entrada són fixos fins i tot amb preferències antigues', async () => {
+  assert.doesNotMatch(html, /id="(?:s-click|s-countin|s-style2|defaults-sound|mixer)"/);
+  for (const click of ['off', 'countin', 'always']) {
+    const old = { ...fixed, advance: 'tempo', v: 10, style: 'click', click, countIn: false, beats: 2, bpm: 100, vol: { click: 0.35 } };
+    const { el, S, P, ctx, set, play, tick, stop, storage } = setup(old);
+    assert.match(el('s-style').innerHTML, /Swing/);
+    assert.doesNotMatch(el('s-style').innerHTML, /"click"|Només clic/);
+    assert.equal(el('s-style').value, 'swing');
+    set('style', 'click'); set('click', 'off'); set('countIn', false);
+    for (const s of [S, JSON.parse(storage.get('rc2.settings'))])
+      assert.deepEqual([s.style, s.bpm, s.click, s.countIn, s.vol.click], ['swing', 100, 'always', true, 0.35]);
+    let pulses = 0;
+    ctx.AudioEngine.click = () => pulses++;
+    await play(); tick(1000);
+    assert.equal(P.judge.tStart, Infinity);
+    tick(1200);
+    assert.equal(pulses, 4);
+    assert.notEqual(P.judge.tStart, Infinity);
+    stop();
+  }
+});
+
 test('Cada estil programa àudio i avança sobre la roda ii–V–I', async () => {
-  for (const style of ['swing', 'bossa', 'reggae', 'ballad', 'simple', 'pad', 'click']) {
-    const { play, stop, P, tick, sounds } = setup({ ...fixed, source: 'prog', advance: 'tempo', style, countIn: false, bpm: 120 });
+  for (const style of ['swing', 'bossa', 'reggae', 'ballad', 'simple', 'pad']) {
+    const { play, stop, P, tick, sounds } = setup({ ...fixed, source: 'prog', advance: 'tempo', style, skipCountIn: true, bpm: 120 });
     await play();
     tick(200);
     assert.equal(P.judge.ch.q, 'm7');
@@ -220,10 +266,15 @@ test('La benvinguda permet provar el micròfon, desar l’afinació i tornar-hi 
 
 test('La benvinguda i Configuració comparteixen la connexió MIDI i els avisos', async () => {
   const { ctx, el } = setup();
-  await el('w-midi').onclick();
+  assert.equal(el('w-midi').disabled, true);
+  assert.equal(el('b-midi').disabled, true);
+  assert.equal(el('w-midi-res').hidden, false);
   assert.equal(el('w-midi-res').textContent, ctx.I18N.ca['s.midino']);
+  assert.equal(el('midi-res').textContent, ctx.I18N.ca['s.midino']);
   ctx.navigator.requestMIDIAccess = async () => { throw new Error(); };
   await el('w-midi').onclick();
+  assert.equal(el('w-midi').disabled, false);
+  assert.equal(el('b-midi').disabled, false);
   assert.equal(el('w-midi-res').textContent, ctx.I18N.ca['s.mididenied']);
   const access = { inputs: new Map([['1', { name: 'Piano MIDI' }]]) };
   ctx.navigator.requestMIDIAccess = async () => access;
@@ -264,7 +315,7 @@ test('El reforç respecta el límit d’acords nous i els salts no puntuen', asy
 });
 
 test('Una errada es reincorpora a la cua i els encerts espaiats arriben a la caixa 5', async () => {
-  const { P, play, tick, ctx, onNote, stop } = setup({ ...fixed, roots: [0, 2, 4, 5, 7, 9], advance: 'tempo', countIn: false, bpm: 120, beats: 2 });
+  const { P, play, tick, ctx, onNote, stop } = setup({ ...fixed, roots: [0, 2, 4, 5, 7, 9], advance: 'tempo', skipCountIn: true, bpm: 120, beats: 2 });
   await play();
   tick(200);
   const pc = P.judge.ch.pc;
@@ -281,11 +332,11 @@ test('Una errada es reincorpora a la cua i els encerts espaiats arriben a la cai
 });
 
 test('El tempo canvia a mig temps i l’estil es conserva fins al canvi d’acord', async () => {
-  const { P, play, tick, el, set } = setup({ ...fixed, source: 'prog', advance: 'tempo', countIn: false, bpm: 120 });
+  const { P, play, tick, el, set } = setup({ ...fixed, source: 'prog', advance: 'tempo', skipCountIn: true, bpm: 120 });
   await play();
   tick(400); // mig temps a 120 bpm, després queden 3,5 temps a 80 bpm
-  for (let i = 0; i < 40; i++) el('b-slower').onclick();
-  set('style', 'bossa');
+  set('style', 'reggae');
+  assert.equal(+el('bpm').textContent, 80);
   assert.equal(P.spb, 0.75);
   tick(325);
   assert.equal(P.beat, 0);
@@ -300,7 +351,7 @@ test('El tempo canvia a mig temps i l’estil es conserva fins al canvi d’acor
   assert.equal(P.judge.ch.q, 'm7');
   tick(65);
   assert.equal(P.judge.ch.q, '7');
-  assert.equal(P.st.style, 'bossa');
+  assert.equal(P.st.style, 'reggae');
   tick(3000);
   assert.equal(P.judge.ch.q, 'maj7');
 });
@@ -341,23 +392,31 @@ test('Prova del README amb Cmaj7 i roda personalitzada', async () => {
   assert.equal(ctx.SRS.history.sessions[0].notesHit, 4);
   set('advance', 'tempo');
   set('custom', 'Dm7 G7 | Cmaj7');
-  assert.deepEqual(Array.from(P.line, c => [c.pc, c.q, c.beats]), [[2, 'm7', 2], [7, '7', 2], [0, 'maj7', 4]]);
+  assert.deepEqual(Array.from(P.line.slice(0, 3), c => [c.pc, c.q, c.beats]), [[2, 'm7', 2], [7, '7', 2], [0, 'maj7', 4]]);
 });
 
-test('El volum general puja al 95 % una sola vegada i conserva la mescla personalitzada', () => {
-  assert.equal(setup().S.vol.master, 0.95);
+test('El volum general puja al 100 % una sola vegada i conserva la mescla personalitzada', () => {
+  assert.equal(setup().S.vol.master, 1);
   const old = { v: 3, lang: 'en', vol: { master: 0.85, keys: 0.3 } };
   const migrated = setup(old);
-  assert.equal(migrated.S.vol.master, 0.95);
+  assert.equal(migrated.S.vol.master, 1);
   assert.equal(migrated.S.vol.keys, 0.3);
   assert.equal(migrated.S.lang, 'en');
   assert.equal(setup({ ...old, vol: { master: 0.5 } }).S.vol.master, 0.5);
   assert.equal(setup({ ...old, v: 4 }).S.vol.master, 0.85);
+  const previous = { v: 9, vol: { master: 0.95, keys: 0.25 } };
+  const { S, storage } = setup(previous);
+  assert.equal(S.vol.master, 1);
+  assert.equal(S.vol.keys, 0.25);
+  assert.equal(setup({ ...previous, vol: { master: 0.45 } }).S.vol.master, 0.45);
+  const saved = JSON.parse(storage.get('rc2.settings'));
+  saved.vol.master = 0.95;
+  assert.equal(setup(saved).S.vol.master, 0.95);
 });
 
 test('El selector únic ofereix de 2 a 12 temps i l’acord canvia al temps correcte', async () => {
   for (const beats of [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
-    const { P, S, el, play, tick } = setup({ ...fixed, advance: 'tempo', countIn: false, bpm: 120 });
+    const { P, S, el, play, tick } = setup({ ...fixed, advance: 'tempo', skipCountIn: true, bpm: 120 });
     assert.doesNotMatch(html, /f-beats|beats-wrap/);
     assert.match(el('s-beats').innerHTML, new RegExp('value="' + beats + '"'));
     el('s-beats').onchange({ target: { value: String(beats) } });
@@ -379,7 +438,99 @@ const hits = el => el('chord-guide').children.filter(c => c.className === 'hit')
 const currentSymbol = el => el('chart').innerHTML.match(/aria-current="step"><b[^>]*>(.+?)<\/b>/)[1];
 const chartCells = el => Array.from(el('chart').innerHTML.matchAll(/<div [^>]+>(.*?)<\/div>/g), m => m[1]);
 const chartRoots = el => chartCells(el).map(cell => Array.from(cell.matchAll(/class="r">([^<]+)</g), m => m[1]).join(''));
-const melody = { ...fixed, mode: 'perm', advance: 'tempo', countIn: false, bpm: 120, style: 'click', click: 'off' };
+const melody = { ...fixed, mode: 'perm', advance: 'tempo', skipCountIn: true, bpm: 120, style: 'simple' };
+
+test('Canviar l’afinació en directe només transposa la lectura i conserva el rellotge i els encerts', async () => {
+  const { ctx, el, set, play, tick, stop, P, S, onNote } = setup({ ...melody, notation: 'letters', mode: 'arp',
+    source: 'prog', prog: 'custom', custom: 'Cmaj7 | Fmaj7 | G7 | Cmaj7', hints: 'always' });
+  const chords = [], audio = ctx.AudioEngine;
+  audio.scheduleChord = (_st, info, pc, next, _beats, t) => chords.push([info.pc, pc, next, Math.round(t * 1000)]);
+  await play(); tick(350);
+  const judge = P.judge, line = P.line, start = judge.tStart;
+  onNote(60, 'midi');
+  for (const [instrument, note] of [['Bb', 'D'], ['Eb', 'A'], ['F', 'G'], ['C', 'C']]) {
+    el('s-instr').onchange({ target: { value: instrument } });
+    assert.ok(audio.running());
+    assert.equal(P.judge, judge);
+    assert.equal(P.judge.tStart, start);
+    assert.equal(P.line, line);
+    assert.equal(P.judge.hit.size, 1);
+    assert.equal(el('heard').textContent, note);
+    assert.equal(chartRoots(el)[0], note);
+    assert.ok(el('chord')['aria-label'].endsWith(note + 'maj7'));
+    assert.ok(el('staff').innerHTML.includes('aria-label="' + note + 'maj7"'));
+    assert.ok(el('f-custom').value.startsWith(note + 'maj7'));
+    assert.equal(S.custom, 'Cmaj7 | Fmaj7 | G7 | Cmaj7');
+  }
+  set('instr', 'Bb');
+  assert.deepEqual(chartRoots(el), ['D', 'G', 'A', 'D']);
+  assert.deepEqual(Array.from(el('scale').innerHTML.matchAll(/class="ct">([^<]+)/g), m => m[1]), ['D', 'F♯', 'A', 'C♯']);
+  for (const n of [64, 67, 71]) onNote(n, 'midi');
+  assert.equal(P.judge.hit.size, 4);
+  tick(1100);
+  assert.ok(el('chord')['aria-label'].endsWith('Gmaj7'));
+  assert.match(el('staff').innerHTML, /aria-label="Gmaj7"/);
+  tick(1000);
+  assert.deepEqual(chords, [[0, 0, 5, 150], [5, 5, 7, 2150]]);
+  stop();
+  assert.equal(ctx.SRS.get('arp', 'maj7', 0).n, 1);
+  assert.equal(ctx.SRS.get('arp', 'maj7', 2), null);
+});
+
+test('La lectura en si bemoll conserva la tonalitat de la roda, l’escala triada i les fitxes en to real', () => {
+  const { ctx, el, set, P, S } = setup({ ...melody, source: 'prog', prog: 'ii-V-I', mode: 'scale', hints: 'always' });
+  const first = P.judge.ch, scale = el('chord-guide').textContent;
+  set('instr', 'Bb');
+  assert.equal(P.judge.ch, first);
+  assert.equal(el('chord-guide').textContent, scale);
+  assert.equal(S.progKey, 0);
+  assert.match(el('f-key').innerHTML, /value="0">D</);
+  assert.match(el('cardinfo').textContent, /D/);
+  assert.match(el('f-roots').innerHTML, /data-r="0" aria-pressed="true">D</);
+  assert.deepEqual(chartRoots(el), ['E', 'A', 'D', '']);
+  el('f-key').onchange({ target: { value: '10' } });
+  assert.deepEqual(chartRoots(el), ['D', 'G', 'C', '']);
+  assert.equal(P.judge.ch.pc, 0);
+  ctx.location.hash = '#progres'; ctx.hashchange();
+  // El simulador no crea els botons nous en assignar innerHTML al detall.
+  const query = ctx.document.querySelector;
+  ctx.document.querySelector = s => s === '#d-practice' ? {} : query(s);
+  el('map').click({ target: { closest: () => ({ dataset: { pc: '0', q: 'maj7' } }) } });
+  assert.match(el('map').innerHTML, /data-q="maj7" data-pc="0" aria-label="DΔ7"/);
+  assert.match(el('detail').innerHTML, /D · F♯ · A · C♯/);
+});
+
+test('En mode Fàcil, transposar i restablir l’instrument no talla la marimba ni reinicia el coixí', async () => {
+  const { ctx, set, play, tick, el, P } = setup({ ...melody, advance: 'complete' });
+  await play(); tick(100);
+  const events = P.judge.events;
+  for (const method of ['cut', 'cutPermutation', 'drone', 'schedulePermutation']) {
+    ctx.AudioEngine[method] = () => assert.fail(method);
+  }
+  set('instr', 'Bb');
+  assert.equal(chartRoots(el)[0], 'D');
+  await el('defaults-instr').onclick();
+  assert.equal(chartRoots(el)[0], 'C');
+  assert.equal(P.judge.events, events);
+});
+
+test('L’editor mostra la tonalitat escrita i desa en to real, també en tornar a obrir l’aplicació', async () => {
+  const { el, S, set, P, play, tick, storage } = setup({ ...melody, source: 'prog', instr: 'Bb',
+    prog: 'custom', custom: 'Dm7 G7 | Cmaj7 | %' });
+  assert.equal(el('f-custom').value, 'Em7 A7 | Dmaj7 | %');
+  await play(); tick(500);
+  el('f-custom').value = 'Dm7 G7 | Cmaj7 | %';
+  el('f-custom').oninput();
+  assert.ok(!P.playing);
+  tick(500);
+  assert.equal(P.judge.ch.pc, 0);
+  assert.equal(S.custom, 'Cm7 F7 | B♭maj7 | %');
+  const reload = setup({}, 48000, storage);
+  assert.equal(reload.el('f-custom').value, 'Dm7 G7 | Cmaj7 | %');
+  assert.equal(reload.P.judge.ch.pc, 0);
+  set('instr', 'C');
+  assert.equal(el('f-custom').value, S.custom);
+});
 
 test('La permutació anticipada conserva els set graus quan comença el nou compàs', async () => {
   const { P, el, play, tick } = setup({ ...melody, permDegs: [1, 3, 5, 7, 9, 11, 13] });
@@ -488,7 +639,7 @@ test('La franja sempre comença a l’esquerra i deixa les caselles sobrants en 
   }
 });
 
-const sharedBars = { ...melody, source: 'prog', prog: 'custom', custom: 'Dm7 G7 | Cmaj7 | Cm7 F7 | Bbmaj7' };
+const sharedBars = { ...melody, v: 9, source: 'prog', prog: 'custom', custom: 'Dm7 G7 | Cmaj7 | Cm7 F7 | Bbmaj7' };
 
 test('La cadena per tons desapareix del selector i una preferència antiga recupera el ii–V–I', () => {
   const { ctx, el, S, P, storage } = setup({ ...sharedBars, v: 8, prog: 'ii-V-down' });
@@ -496,20 +647,104 @@ test('La cadena per tons desapareix del selector i una preferència antiga recup
   assert.equal(JSON.parse(storage.get('rc2.settings')).prog, S.prog);
   assert.equal(ctx.Theory.PROGS['ii-V-down'], undefined);
   assert.doesNotMatch(el('f-prog').innerHTML, /ii-V-down|Cadena/);
-  assert.deepEqual(Array.from(P.line, c => c.pc), [2, 7, 0]);
+  assert.deepEqual(Array.from(P.line.slice(0, 3), c => c.pc), [2, 7, 0]);
   assert.deepEqual(chartRoots(el), ['D', 'G', 'C', '']);
 });
 
-test('El cicle per trítons deixa dues caselles buides i canvia de tonalitat en tornar a l’esquerra', () => {
-  const { el, skip, P } = setup({ ...sharedBars, prog: 'thirds', keyMode: 'cycle' });
-  for (let i = 0; i < 12; i++) {
-    const index = i % 6;
-    assert.equal(P.judge.ch.key, i < 6 ? 0 : 5);
-    assert.equal(chartCells(el).findIndex(cell => cell.includes('aria-current')), index % 4);
-    assert.equal(chartCells(el).filter(Boolean).length, index < 4 ? 4 : 2);
-    assert.match(currentSymbol(el), new RegExp('>' + P.judge.ch.info.rootName + '<'));
-    skip();
+const chartSymbols = el => chartCells(el).map(cell =>
+  Array.from(cell.matchAll(/<b [^>]+>(.*?)<\/b>/g), m => m[1].replace(/<[^>]+>/g, '')).join(' '));
+
+test('L’afinació conserva la disminuïda escollida i el ii–V de la tonalitat de destí', () => {
+  const { ctx, el, set, P, skip } = setup({ ...sharedBars, prog: 'thirdsDom', keyMode: 'cycle', hints: 'always', notation: 'letters' });
+  ctx.crypto = { getRandomValues: bytes => bytes.fill(2) };
+  set('mode', 'scale');
+  skip(); // B7 en to real.
+  const ch = P.judge.ch;
+  assert.equal(ch.info.scaleId, 'dimHW');
+  ctx.crypto = { getRandomValues: () => assert.fail('L’escala ja s’ha triat') };
+  set('instr', 'Bb');
+  assert.deepEqual(chartSymbols(el), ['A♯maj7 C♯7', 'F♯maj7 A7', 'Dmaj7', 'Am7 D7']);
+  assert.equal(P.judge.ch, ch);
+  assert.deepEqual([ch.pc, ch.key, ch.nextKey], [11, 0, 5]);
+  assert.equal(el('staff').innerHTML.match(/<svg /g).length, 2);
+  assert.match(el('staff').innerHTML, /C♯7/);
+});
+
+test('Una preferència antiga de Turnaround torna al ii–V–I i desapareix del selector', () => {
+  const { S, storage, el, ctx } = setup({ ...sharedBars, prog: 'turnaround' });
+  assert.equal(S.prog, 'ii-V-I');
+  assert.equal(JSON.parse(storage.get('rc2.settings')).prog, S.prog);
+  assert.equal(ctx.Theory.PROGS.turnaround, undefined);
+  assert.doesNotMatch(el('f-prog').innerHTML, /turnaround/i);
+});
+
+test('Terceres majors manté el xifrat de G♯ i lliga la tònica fins al canvi de tonalitat', async () => {
+  const { el, play, tick, stop, P } = setup({ ...sharedBars, prog: 'thirds', keyMode: 'cycle', notation: 'letters' });
+  assert.deepEqual(chartSymbols(el), ['G♯maj7', 'Emaj7', 'Cmaj7', '%']);
+  assert.deepEqual(Array.from(P.judge.ch.info.tones, n => n.name), ['G♯', 'B♯', 'D♯', 'F𝄪']);
+  assert.match(el('chord')['aria-label'], /G♯maj7/);
+  await play();
+  tick(2200);
+  assert.equal(P.judge.ch.pc, 4);
+  tick(2000);
+  const tonic = P.judge.ch;
+  assert.deepEqual([tonic.pc, tonic.beats], [0, 8]);
+  tick(2000);
+  assert.equal(P.judge.ch, tonic);
+  assert.match(currentSymbol(el), />%</);
+  tick(2000);
+  assert.deepEqual(chartSymbols(el), ['C♯maj7', 'Amaj7', 'Fmaj7', '%']);
+  assert.equal(P.judge.ch.key, 5);
+  stop();
+});
+
+test('El ii–V de Terceres majors amb dominants prepara les dotze tonalitats, fixes o per quartes', () => {
+  for (const keyMode of ['fixed', 'cycle']) {
+    const { el, set, skip, P } = setup({ ...sharedBars, prog: 'thirdsDom', keyMode, notation: 'letters' });
+    const cadence = keyMode === 'cycle' ? 'Gm7 C7' : 'Dm7 G7';
+    assert.deepEqual(chartSymbols(el), ['G♯maj7 B7', 'Emaj7 G7', 'Cmaj7', cadence]);
+    for (let i = 0; i < 12; i++) {
+      const key = i * 5 % 12, next = keyMode === 'cycle' ? (key + 5) % 12 : key;
+      if (keyMode === 'fixed') set('progKey', key);
+      const page = chartSymbols(el);
+      const attacks = [[key + 8, 'maj7'], [key + 11, '7'], [key + 4, 'maj7'], [key + 7, '7'],
+        [key, 'maj7'], [next + 2, 'm7'], [next + 7, '7']];
+      for (const [j, [pc, quality]] of attacks.entries()) {
+        const ch = P.judge.ch;
+        assert.deepEqual([ch.key, ch.pc, ch.q, ch.beats], [key, pc % 12, quality, j === 4 ? 4 : 2]);
+        assert.deepEqual(chartSymbols(el), page);
+        assert.ok(ch.info.scale.every(n => !n.name.includes('undefined')));
+        skip();
+      }
+      assert.equal(P.judge.ch.key, next);
+    }
   }
+});
+
+test('La cadència aleatòria anunciada es conserva en triar el quart compàs i sona abans del nou to', async () => {
+  const { ctx, el, set, play, tick, P, stop } = setup({ ...sharedBars, mode: 'arp', style: 'pad',
+    keyMode: 'random', notation: 'letters', anticipation: '1' });
+  vm.runInContext('Math.random = () => 0.75', ctx);
+  set('prog', 'thirdsDom'); // Do → La.
+  assert.deepEqual(chartSymbols(el), ['G♯maj7 B7', 'Emaj7 G7', 'Cmaj7', 'Bm7 E7']);
+  vm.runInContext('Math.random = () => 0', ctx);
+  chooseChart(el, 3);
+  assert.equal(P.judge.ch.pc, 11);
+  assert.equal(chartSymbols(el)[3], 'Bm7 E7');
+  set('beats', 5);
+  set('beats', 4);
+  const attacks = [];
+  ctx.AudioEngine.scheduleChord = (_st, info, pc) => attacks.push([pc, info.q]);
+  await play(); tick(700);
+  assert.match(el('chord')['aria-label'], /E7/);
+  tick(1000);
+  assert.match(el('chord')['aria-label'], /Fmaj7/);
+  assert.equal(chartSymbols(el)[3], 'Bm7 E7');
+  tick(500);
+  assert.deepEqual(attacks, [[11, 'm7'], [4, '7'], [5, 'maj7']]);
+  assert.equal(P.judge.ch.key, 9);
+  assert.equal(chartSymbols(el)[3], 'Dm7 G7');
+  stop();
 });
 
 test('Les barres delimiten compassos i les rodes sense barres conserven un compàs per acord', () => {
@@ -578,7 +813,7 @@ test('En quatre compassos amb sis acords, groc, baix, guia i avaluació canvien 
 });
 
 test('El 5/4 reparteix els acords segons l’agrupació i manté el compàs en curs fins a la barra', async () => {
-  const { P, set, play, tick, ctx } = setup({ ...sharedBars, custom: 'Dm7 G7 | Cm7 F7', beats: 5, countIn: true, click: 'always' });
+  const { P, set, play, tick, ctx } = setup({ ...sharedBars, custom: 'Dm7 G7 | Cm7 F7', beats: 5, skipCountIn: false, click: 'always' });
   const clicks = [];
   ctx.AudioEngine.click = (_, accent) => clicks.push(accent);
   await play(); tick(2750);
@@ -652,7 +887,7 @@ test('Canviar el tempo durant l’anticipació manté l’escala i la posició d
 
 test('La barra s’amaga durant tota l’anticipació sense tallar la guia ni canviar el ritme', async () => {
   for (const permDegs of [[1, 3, 5, 7], [1, 3, 5, 7, 9, 11, 13]]) {
-    const { P, el, play, tick, sounds } = setup({ ...melody, source: 'prog', prog: 'custom',
+    const { P, el, play, tick, sounds } = setupGuide({ source: 'prog', prog: 'custom',
       custom: 'Cmaj7 A7 Dm7 G7', permDegs });
     const guide = el('chord-guide');
     await play(); tick(200);
@@ -677,7 +912,16 @@ test('La barra s’amaga durant tota l’anticipació sense tallar la guia ni ca
   }
 });
 
-// Amb el clic apagat només sonen la fonamental i el parcial agut de cada cop de marimba.
+// Aïllem la guia i el clic per mesurar-ne els atacs sense comptar els de la banda.
+function setupGuide({ includeClick = false, ...settings } = {}) {
+  const app = setup({ ...melody, ...settings });
+  const audio = app.ctx.AudioEngine;
+  audio.scheduleChord = audio.scheduleDrums = () => {};
+  if (!includeClick) audio.click = () => {};
+  audio.drone = () => audio.cut();
+  return app;
+}
+// Cada cop de marimba genera la fonamental i el parcial agut.
 const fundamentals = sounds => sounds.filter((_, i) => i % 2 === 0);
 const starts = sounds => fundamentals(sounds).map(note => Math.round(note.t * 1000));
 
@@ -707,7 +951,7 @@ test('Els dos modes comparteixen graus i es recuperen els ajustos antics', () =>
 });
 
 test('El cursor segueix les corxeres de la marimba amb la latència de sortida', async () => {
-  const { play, tick, ctx, el, sounds, P, onNote } = setup({ ...melody, anticipation: 'off' });
+  const { play, tick, ctx, el, sounds, P, onNote } = setupGuide({ anticipation: 'off' });
   await play();
   ctx.AudioEngine.ctx().outputLatency = 0.05;
   const row = el('chord-guide');
@@ -766,12 +1010,12 @@ test('El micròfon en si bemoll accepta una nota al segon temps i compensa la de
   await play();
   const [a, b] = P.judge.targets;
   tick(900);
-  ctx.frequency = ctx.AudioEngine.mtof(58 + a.pc);
+  ctx.frequency = ctx.AudioEngine.mtof(60 + a.pc);
   tick(120);
   assert.equal(P.judge.hit.has(a.label), true);
   assert.deepEqual(hits(el), [String(a.deg)]);
   ctx.frequency = 0; tick(340); // La segona nota arriba durant l’anticipació.
-  ctx.frequency = ctx.AudioEngine.mtof(58 + b.pc);
+  ctx.frequency = ctx.AudioEngine.mtof(60 + b.pc);
   tick(120);
   assert.equal(el('stage').dataset.preview, 'true');
   assert.equal(el('chord-guide').dataset.step, undefined);
@@ -779,14 +1023,15 @@ test('El micròfon en si bemoll accepta una nota al segon temps i compensa la de
   await el('b-mic').onclick();
 });
 
-test('Tots els graus puntuen encara que la marimba es talli, fins i tot al límit de l’acord', async () => {
+test('Només puntuen els graus que caben en corxeres, fins i tot al límit de l’acord', async () => {
   const { P, play, tick, el, onNote, set } = setup({ ...melody, beats: 2, permDegs: [1, 3, 5, 7, 9, 11, 13] });
   assert.ok(el('chord-guide').children.every(c => c.className !== 'omitted'));
   assert.equal(degrees(el).length, P.judge.targets.length);
   await play(); tick(160);
   const first = P.judge;
   assert.equal(first.events.length, 4);
-  assert.equal(first.targets.length, 7);
+  assert.equal(first.ch.perm.length, 7);
+  assert.deepEqual(first.targets, first.ch.perm.slice(0, 4));
   for (const tone of first.targets.slice(0, -1)) onNote(60 + tone.pc, 'midi');
   set('permDegs', [3, 5, 7]);
   assert.equal(P.judge, first);
@@ -796,7 +1041,60 @@ test('Tots els graus puntuen encara que la marimba es talli, fins i tot al lími
   assert.equal(P.judge.hit.size, 0);
   tick(120);
   assert.equal(P.sess.pass, 1);
-  assert.equal(P.sess.notesTotal, 7);
+  assert.equal(P.sess.notesTotal, 4);
+});
+
+test('La permutació barreja tots els graus abans de limitar l’anticipació, la guia i l’intent', async () => {
+  for (const permVoice of [true, false]) {
+    const { ctx, P, set, el, play, tick, stop } = setup({
+      ...sharedBars, custom: 'Dm7 | Cmaj7 G7 | Am7 %', anticipation: '1', permVoice
+    });
+    ctx.SRS.shuffle = tones => tones.reverse();
+    set('permDegs', [1, 3, 5, 7, 9]);
+    assert.deepEqual(degrees(el), ['9', '7', '5', '3', '1']);
+    await play(); tick(1700);
+    assert.deepEqual(degrees(el), ['9', '7', '5', '3']);
+    set('beats', 2);
+    assert.equal(P.judge.targets.length, 5);
+    assert.deepEqual(degrees(el), ['9', '7']);
+    tick(500);
+    assert.deepEqual(degrees(el), ['9', '7']);
+    assert.equal(P.judge.targets.length, 2);
+    assert.equal(P.judge.events?.length ?? 0, permVoice ? 2 : 0);
+    tick(1000);
+    assert.equal(P.judge.ch.beats, 2);
+    assert.equal(P.judge.targets.length, 4);
+    stop();
+  }
+});
+
+test('La permutació recupera el mateix ordre quan s’allarga l’acord o es passa a Fàcil', async () => {
+  const { ctx, P, el, set, play, tick, onNote, stop } = setup({
+    ...sharedBars, beats: 5, custom: 'C7b9 F7 | Dm7 G7'
+  });
+  ctx.SRS.shuffle = tones => tones;
+  const all = [1, 3, 5, 7, 9, 13];
+  set('permDegs', all);
+  const full = P.judge.ch.perm;
+  assert.deepEqual(degrees(el), all.map(String));
+  set('group', '2+3');
+  assert.deepEqual(degrees(el), ['1', '3', '5', '7']);
+  assert.match(el('chord').innerHTML, /7♭9\(♭13\)/);
+  set('group', '3+2');
+  assert.equal(P.judge.targets, full);
+  set('beats', 2);
+  assert.deepEqual(degrees(el), ['1', '3']);
+  set('advance', 'complete');
+  assert.deepEqual(degrees(el), all.map(String));
+  await play();
+  onNote(60, 'midi');
+  set('advance', 'tempo'); tick(200);
+  assert.deepEqual(degrees(el), ['1', '3']);
+  assert.deepEqual(hits(el), ['1']);
+  set('advance', 'complete');
+  assert.equal(P.judge.targets, full);
+  assert.deepEqual(hits(el), ['1']);
+  stop();
 });
 
 test('El cursor respecta el Swing, la pausa i la represa', async () => {
@@ -817,7 +1115,7 @@ test('El cursor respecta el Swing, la pausa i la represa', async () => {
 });
 
 test('Sense marimba cal seguir l’ordre però tots els graus caben i puntuen durant tot l’acord', async () => {
-  const { P, play, tick, el, onNote, sounds } = setup({ ...melody, permVoice: false });
+  const { P, play, tick, el, onNote, sounds } = setupGuide({ permVoice: false });
   await play(); tick(250);
   const notes = Array.from(P.judge.targets, x => x.pc + 60);
   assert.equal(notes.length, 4);
@@ -853,13 +1151,13 @@ test('Desmarcar la marimba a mig acord treu el cursor, conserva els encerts i ma
   assert.equal(P.sess.pass, 1);
 });
 
-test('La marimba toca la permutació en corxeres, transposada, i no dona punts', async () => {
-  const { P, el, play, tick, sounds, ctx } = setup({ ...melody, instr: 'Bb' });
+test('La marimba toca la permutació en corxeres i en to real i no dona punts', async () => {
+  const { P, el, play, tick, sounds, ctx } = setupGuide({ instr: 'Bb' });
   assert.equal(el('perm-enabled').checked, true);
   await play(); tick(1000);
   assert.deepEqual(starts(sounds), [150, 400, 650, 900]);
   function frequencies(tones) {
-    return Array.from(tones, x => ctx.AudioEngine.mtof(58 + x.semis + (x.deg > 7 ? 12 : 0)));
+    return Array.from(tones, x => ctx.AudioEngine.mtof(60 + x.semis + (x.deg > 7 ? 12 : 0)));
   }
   assert.deepEqual(fundamentals(sounds).map(s => s.f), frequencies(P.judge.targets));
   const next = frequencies(P.line[1].perm);
@@ -872,7 +1170,7 @@ test('La marimba toca la permutació en corxeres, transposada, i no dona punts',
 
 test('La migració de la versió 8 descarta les durades antigues i la guia torna a tocar corxeres', async () => {
   const permDegs = [1, 3, 5, 7, 9, 11, 13];
-  const { S, storage, play, tick, sounds, P } = setup({ ...melody, v: 8, beats: 2, permDegs,
+  const { S, storage, play, tick, sounds, P } = setupGuide({ v: 8, beats: 2, permDegs,
     permRhythm: [4, 16, 2, 1, 8, 8, 16], vol: { perm: 0.35 } });
   assert.equal('permRhythm' in S, false);
   const saved = JSON.parse(storage.get('rc2.settings'));
@@ -888,7 +1186,7 @@ test('La migració de la versió 8 descarta les durades antigues i la guia torna
 });
 
 test('La marimba es pot silenciar, respecta l’entrada i només sona en permutacions', async () => {
-  const { el, play, tick, sounds, storage } = setup({ ...melody, countIn: true });
+  const { el, play, tick, sounds, storage } = setupGuide({ skipCountIn: false });
   await play(); tick(1800);
   assert.equal(sounds.length, 0);
   tick(400);
@@ -899,13 +1197,13 @@ test('La marimba es pot silenciar, respecta l’entrada i només sona en permuta
   assert.deepEqual(starts(sounds), [2150]);
   const muted = setup(JSON.parse(storage.get('rc2.settings')));
   assert.equal(muted.S.permVoice, false);
-  const arp = setup({ ...melody, mode: 'arp' });
+  const arp = setupGuide({ mode: 'arp' });
   await arp.play(); arp.tick(500);
   assert.equal(arp.sounds.length, 0);
 });
 
 test('Al teu ritme toca la sèrie sencera i el swing desplaça el contratemps', async () => {
-  const { play, sounds } = setup({ ...melody, beats: 2, advance: 'complete', permDegs: [1, 3, 5, 7, 9], v: 5 });
+  const { play, sounds } = setupGuide({ beats: 2, advance: 'complete', permDegs: [1, 3, 5, 7, 9], v: 5 });
   await play();
   assert.deepEqual(starts(sounds), [30, 280, 530, 780, 1030]);
   const swing = setup({ ...melody, style: 'swing' });
@@ -960,7 +1258,7 @@ test('El missatge de la tecla H distingeix les notes de l’escala en cada idiom
 
 test('L’ajuda comença apagada i no apareix sola en cap nivell', async () => {
   for (const advance of ['tempo', 'complete']) {
-    const { P, S, play, tick } = setup({ advance, countIn: false, bpm: 120, welcomed: true });
+    const { P, S, play, tick } = setup({ advance, skipCountIn: true, bpm: 120, welcomed: true });
     assert.equal(S.hints, 'never');
     await play();
     for (let i = 0; i < 16; i++) {
@@ -981,7 +1279,7 @@ test('Les preferències antigues d’ajuda automàtica passen a desactivades', (
 
 test('El botó i H mantenen l’ajuda en canviar d’acord, reprendre i recarregar', async () => {
   for (const advance of ['tempo', 'complete']) {
-    const { P, S, el, play, skip, ctx, tick, storage } = setup({ ...fixed, advance, countIn: false, bpm: 120 });
+    const { P, S, el, play, skip, ctx, tick, storage } = setup({ ...fixed, advance, skipCountIn: true, bpm: 120 });
     el('b-reveal').onclick();
     assert.equal(S.hints, 'always');
     assert.equal(el('b-reveal')['aria-expanded'], 'true');
@@ -1036,7 +1334,7 @@ test('El lliscador, els botons i les fletxes comparteixen un tempo persistent en
 });
 
 test('El tempo progressiu també mou el lliscador', async () => {
-  const { play, tick, el, onNote } = setup({ ...fixed, advance: 'tempo', countIn: false, bpm: 120, ramp: true, rampN: 2, rampS: 4 });
+  const { play, tick, el, onNote } = setup({ ...fixed, advance: 'tempo', skipCountIn: true, bpm: 120, ramp: true, rampN: 2, rampS: 4 });
   await play();
   tick(300);
   for (let i = 0; i < 2; i++) {
@@ -1056,8 +1354,7 @@ test('Configuració restableix cada grup per separat i manté el progrés', asyn
   const before = ctx.SRS.exportAll();
   ctx.location.hash = '#configuracio'; ctx.hashchange();
   assert.equal(el('v-ajustes').hidden, false);
-  await el('defaults-sound').onclick();
-  assert.deepEqual([S.style, S.click, S.countIn, S.vol.master, S.vol.perm], ['swing', 'countin', true, 0.95, 0.65]);
+  assert.deepEqual([S.style, S.click, S.countIn, S.vol.master, S.vol.perm], ['pad', 'always', true, 0.45, 0.2]);
   assert.equal(S.instr, 'Bb');
   assert.ok(S.ramp);
   await el('defaults-instr').onclick();
@@ -1071,9 +1368,10 @@ test('Configuració restableix cada grup per separat i manté el progrés', asyn
   assert.equal(S.thr, 0.75);
   await el('defaults-srs').onclick();
   assert.deepEqual([S.thr, S.newPer, S.soft, S.outFail, S.recordAll], [1, 8, false, false, true]);
-  el('mixer').input({ target: { dataset: { k: 'master' }, value: '0.1' } });
+  el('quick-mixer').input({ target: { dataset: { k: 'master' }, value: '0.1', nextElementSibling: {}, setAttribute() {} } });
   await el('defaults-all').onclick();
-  assert.equal(JSON.parse(storage.get('rc2.settings')).vol.master, 0.95);
+  assert.equal(S.style, 'swing');
+  assert.equal(JSON.parse(storage.get('rc2.settings')).vol.master, 1);
   assert.equal(S.bpm, 135);
   assert.equal(ctx.SRS.exportAll(), before);
 });
@@ -1107,7 +1405,7 @@ test('La migració desactiva l’eco una vegada i respecta les preferències pos
 
 test('El calibratge inclou la marimba activa i permet distingir la mateixa nota a més volum', async () => {
   for (const permVoice of [true, false]) {
-    const { ctx, P, sounds, el, tick, play } = setup({ ...melody, permVoice });
+    const { ctx, P, sounds, el, tick, play } = setupGuide({ permVoice });
     await el('b-mic').onclick();
     ctx.amplitude = 0.02;
     ctx.frequency = ctx.AudioEngine.mtof(60 + P.judge.targets[0].pc);
@@ -1123,16 +1421,16 @@ test('El calibratge inclou la marimba activa i permet distingir la mateixa nota 
   }
 });
 
-test('Escoltar toca l’acord complet transposat amb un únic atac breu de coixí', async () => {
-  const { ctx, el, sounds, P, S, play, tick } = setup({ ...melody, instr: 'Bb', permDegs: [3, 7], permVoice: false });
+test('La tecla L toca l’acord complet en to real amb un únic atac breu de coixí', async () => {
+  const { ctx, sounds, P, S, play, tick } = setup({ ...melody, instr: 'Bb', permDegs: [3, 7], permVoice: false });
   await play(); tick(180);
   const mix = JSON.stringify(S.vol);
   sounds.length = 0;
-  await el('b-listen').onclick();
+  await ctx.document.keydown({ key: 'L', target: { closest: () => null } });
   assert.equal(sounds.length, 8);
   assert.ok(sounds.every(n => n.type === 'triangle' && n.t === sounds[0].t && n.end - n.t < 0.75));
-  assert.deepEqual(fundamentals(sounds).map(n => n.f), [58, 62, 65, 69].map(ctx.AudioEngine.mtof));
-  tick(150); await el('b-listen').onclick();
+  assert.deepEqual(fundamentals(sounds).map(n => n.f), [60, 64, 67, 71].map(ctx.AudioEngine.mtof));
+  tick(150); await ctx.document.keydown({ key: 'l', target: { closest: () => null } });
   assert.equal(sounds.length, 16);
   assert.equal(JSON.stringify(S.vol), mix);
   assert.ok(ctx.AudioEngine.previewUntil < ctx.AudioEngine.now() + 0.75);
@@ -1200,6 +1498,12 @@ test('Notes de l’acord conserva els graus sense interrogants ni noms quan es m
 
 test('El requadre blau indica l’ordre i el nom de cada progressió', () => {
   const { ctx, el, set } = setup(fixed);
+  const session = html.slice(html.indexOf('id="panel"'), html.indexOf('</dialog>', html.indexOf('id="panel"')));
+  assert.match(session, /for="f-prog" data-i18n="p\.progType">Tipus</);
+  assert.doesNotMatch(session, /cta-play|#i-play|Començar/);
+  assert.match(html, /id="chart"[^>]+data-aria="p\.prog"/);
+  for (const [lang, type] of [['ca', 'Tipus'], ['es', 'Tipo'], ['en', 'Type']])
+    assert.equal(ctx.I18N[lang]['p.progType'], type);
   const title = () => el('stage-source').textContent;
   assert.equal(title(), 'Repetició espaiada');
   assert.match(el('f-source').innerHTML, /Repetició espaiada/);
@@ -1282,13 +1586,13 @@ test('Temps a Progressions aplica la durada nova sense perdre la posició de la 
   const durations = () => Array.from(P.line.slice(0, 3), c => c.beats);
   assert.equal(el('s-beats').disabled, false);
   assert.deepEqual(Array.from(el('s-beats').innerHTML.matchAll(/value="(\d+)"/g), m => +m[1]), [2,3,4,5,6,7,8,9,10,11,12]);
-  assert.deepEqual(durations(), [3, 3, 3]);
+  assert.deepEqual(durations(), [3, 3, 6]);
   select(2);
-  assert.deepEqual(durations(), [2, 2, 2]);
+  assert.deepEqual(durations(), [2, 2, 4]);
   await play(); tick(350);
   const second = P.line[1];
   select(6);
-  assert.deepEqual(durations(), [2, 6, 6]);
+  assert.deepEqual(durations(), [2, 6, 12]);
   tick(900);
   assert.equal(P.judge.ch, second);
   assert.equal(P.judge.ch.beats, 6);
@@ -1312,7 +1616,7 @@ test('Eliminació del disminuït a les preferències, el mapa, el xifrat i les r
   const { S, ctx, el } = setup({ ...fixed, v: 6, quals: ['dim7', 'm7b5'] });
   assert.deepEqual(Array.from(S.quals), ['m7b5']);
   assert.ok(!ctx.Theory.QUALITY_ORDER.includes('dim7'));
-  assert.ok(Object.values(ctx.Theory.PROGS).flat().every(([, q]) => q !== 'dim7'));
+  assert.ok(Object.values(ctx.Theory.PROGS).flat(2).every(({ q }) => q !== 'dim7'));
   assert.equal(ctx.Theory.parseChord('Cdim7'), null);
   assert.equal(ctx.Theory.parseChord('C°7'), null);
   assert.doesNotMatch(el('f-qual').innerHTML, /dim7/);
@@ -1389,12 +1693,12 @@ test('L’ajuda continua apagada a mig acord de durada senar', async () => {
 
 test('El model sonor reprodueix la novena del xifrat i la guia respecta la permutació', async () => {
   for (const [q, ninth] of [['7', 2], ['7b9', 1], ['m7b5', 2], ['m7b5b9', 1], ['7#5', 2], ['7#5b9', 1]]) {
-    const { ctx, P, sounds, el, play, tick } = setup({ ...melody, quals: [q], permDegs: [1, 9] });
+    const { ctx, P, sounds, play, tick } = setupGuide({ quals: [q], permDegs: [1, 9] });
     await play(); tick(500);
     const frequencies = fundamentals(sounds).map(note => note.f);
     assert.deepEqual(frequencies, Array.from(P.judge.targets, n => ctx.AudioEngine.mtof(n.deg === 1 ? 60 : 72 + ninth)));
     sounds.length = 0;
-    await el('b-listen').onclick();
+    await ctx.document.keydown({ key: 'l', target: { closest: () => null } });
     assert.equal(fundamentals(sounds).at(-1).f, ctx.AudioEngine.mtof(72 + ninth));
   }
 });
@@ -1405,7 +1709,7 @@ test('El mode Escales per acords mostra les escales de la roda, bloqueja el rep�
   assert.equal(S.source, 'prog');
   assert.match(el('f-source').innerHTML, /data-v="srs"[^>]+ disabled>/);
   assert.equal(el('degs-wrap').hidden, true);
-  assert.equal(el('advance-wrap').hidden, false);
+  assert.equal(el('advance-wrap').hidden, true);
   assert.match(el('f-advance').innerHTML, /data-v="tempo" aria-pressed="true">Normal/);
   assert.match(el('f-advance').innerHTML, /data-v="complete" aria-pressed="false" disabled>Fàcil/);
   assert.equal(el('s-beats').disabled, false);
@@ -1437,7 +1741,7 @@ test('El mode Escales per acords mostra les escales de la roda, bloqueja el rep�
 test('El mode Escales per acords canvia l’acord, el baix i l’escala a temps sense puntuar en cap dels tres ordres', async () => {
   for (const source of ['prog', 'fourths', 'random']) {
     const { ctx, el, P, play, skip, stop, tick, onNote, sounds } = setup({
-      ...fixed, source, mode: 'scale', style: 'reggae', bpm: 120, beats: 2, countIn: false, roots: [0, 5, 7],
+      ...fixed, source, mode: 'scale', style: 'reggae', bpm: 120, beats: 2, skipCountIn: true, roots: [0, 5, 7],
       hints: 'always', recordAll: true, ramp: true, rampN: 1
     });
     const deck = ctx.SRS.exportAll();
@@ -1454,11 +1758,14 @@ test('El mode Escales per acords canvia l’acord, el baix i l’escala a temps 
     tick(50);
     assert.equal(P.judge.ch, next);
     assert.match(currentSymbol(el), new RegExp('>' + ctx.Theory.symbol(next.pc, next.q, 'letters').root + '<'));
+    assert.equal(el('chord-guide').textContent, announced);
+    assert.equal(el('stage').dataset.preview, 'false');
+    tick(500);
     assert.equal(el('chord-guide').textContent, ctx.I18N.ca['sc.' + third.info.scaleId]);
     assert.ok(el('staff').innerHTML.includes(ctx.I18N.ca['sc.' + third.info.scaleId]));
     const bass = sounds.find(n => n.type === 'triangle' && Math.round(n.t * 1000) === 1150);
     assert.equal(Math.round(69 + 12 * Math.log2(bass.f / 440)) % 12, next.pc);
-    tick(1000);
+    tick(500);
     assert.equal(P.judge.ch, third);
     const upcoming = P.line[1];
     skip(); tick(550);
@@ -1472,7 +1779,7 @@ test('El mode Escales per acords canvia l’acord, el baix i l’escala a temps 
   }
 });
 
-test('L’escala es llegeix horitzontalment amb tetrades blanques i notes de pas grises', () => {
+test('L’escala es llegeix horitzontalment amb tètrades blanques i notes de pas liles', () => {
   const { ctx, el, set } = setup({ ...fixed, source: 'prog', prog: 'custom', custom: 'C7 Cmaj7', hints: 'always' });
   ctx.crypto = { getRandomValues: bytes => bytes.fill(0) };
   set('mode', 'scale');
@@ -1502,13 +1809,14 @@ test('L’escala es llegeix horitzontalment amb tetrades blanques i notes de pas
   }
 });
 
-test('El micròfon i el model sonor són al requadre blau i en pausa no hi ha botó gran', async () => {
+test('El micròfon és a la franja d’escolta i hi ha un sol altaveu a la dreta del tempo', async () => {
   const { el, ctx, tick, play } = setup(fixed);
   const panel = html.slice(html.indexOf('id="stage"'), html.indexOf('id="panel"'));
   const footer = html.slice(html.indexOf('<footer'), html.indexOf('</footer>'));
-  assert.match(panel, /id="ear"[\s\S]*id="b-listen"[\s\S]*id="b-mic"[\s\S]*id="lvl"/);
-  assert.doesNotMatch(footer, /b-listen|b-mic|mic-label/);
-  assert.match(footer, /bpm-slider[\s\S]*s-beats[\s\S]*Acompanyament/);
+  assert.match(panel, /id="ear"[\s\S]*id="b-mic"[\s\S]*id="lvl"/);
+  assert.doesNotMatch(footer, /b-mic|mic-label/);
+  assert.equal(html.match(/aria-controls="mix-panel"/g).length, 1);
+  assert.match(footer, /bpm-slider[\s\S]*b-faster[\s\S]*id="b-listen"[\s\S]*id="mix-panel"[\s\S]*s-beats[\s\S]*Acompanyament/);
   assert.equal(el('lvl').style.width, '0%');
   await el('b-mic').onclick();
   ctx.frequency = 440; tick(200);
@@ -1517,16 +1825,17 @@ test('El micròfon i el model sonor són al requadre blau i en pausa no hi ha bo
   await el('b-mic').onclick(); tick(50);
   assert.equal(el('b-mic')['aria-pressed'], 'false');
   assert.equal(el('lvl').style.width, '0%');
-  assert.equal(el('cta').hidden, false);
+  assert.match(el('b-play').innerHTML, /#i-play/);
   await play();
+  assert.match(el('b-play').innerHTML, /#i-pause/);
   el('b-play').onclick();
-  assert.equal(el('cta').hidden, true);
   assert.match(el('b-play').innerHTML, /#i-play/);
 });
 
 test('Reggae situa l’acord a les contras i el bombo i la vora al tercer temps', async () => {
-  const { play, tick, sounds, el } = setup({ ...melody, mode: 'arp', style: 'reggae' });
-  for (const id of ['s-style', 's-style2']) assert.match(el(id).innerHTML, /Reggae/);
+  const { ctx, play, tick, sounds, el } = setup({ ...melody, mode: 'arp', style: 'reggae' });
+  assert.match(el('s-style').innerHTML, /Reggae/);
+  ctx.AudioEngine.click = () => {};
   await play(); tick(1900);
   const keys = sounds.filter(n => n.f > 100 && !n.type);
   assert.deepEqual([...new Set(keys.map(n => Math.round(n.t * 1000)))], [400, 900, 1400, 1900]);
@@ -1536,7 +1845,7 @@ test('Reggae situa l’acord a les contras i el bombo i la vora al tercer temps'
 });
 
 test('Canviar els BPM reprograma la guia, el clic i els atacs pendents sense duplicar notes', async () => {
-  const { play, tick, el, sounds, P, onNote } = setup({ ...melody, click: 'always' });
+  const { play, tick, el, sounds, P, onNote } = setupGuide({ includeClick: true });
   await play(); tick(300);
   const first = P.judge;
   onNote(60 + first.targets[0].pc, 'midi');
@@ -1555,7 +1864,7 @@ test('Canviar els BPM reprograma la guia, el clic i els atacs pendents sense dup
 
 test('El mode Escales per acords segueix el tempo quan es mou un canvi d’acord que ja estava programat', async () => {
   const { el, ctx, tick, play, P, sounds, stop } = setup({
-    ...fixed, anticipation: 'off', mode: 'scale', source: 'prog', beats: 2, bpm: 120, style: 'simple', countIn: false, click: 'always'
+    ...fixed, anticipation: 'off', mode: 'scale', source: 'prog', beats: 2, bpm: 120, style: 'simple', skipCountIn: true, click: 'always'
   });
   const deck = ctx.SRS.exportAll();
   await play(); tick(1050);
@@ -1575,7 +1884,7 @@ test('El mode Escales per acords segueix el tempo quan es mou un canvi d’acord
 });
 
 test('Canviar entre un exercici i Escales per acords respecta la pausa i separa els resultats', async () => {
-  const { el, ctx, tick, play, P, S, set, onNote, stop } = setup({ ...fixed, beats: 2, bpm: 120, countIn: false });
+  const { el, ctx, tick, play, P, S, set, onNote, stop } = setup({ ...fixed, beats: 2, bpm: 120, skipCountIn: true });
   await play();
   for (const note of P.judge.targets) onNote(note.pc + 60, 'midi');
   tick(700);
@@ -1589,7 +1898,7 @@ test('Canviar entre un exercici i Escales per acords respecta la pausa i separa 
   el('b-play').onclick();
   set('mode', 'arp');
   assert.equal(P.paused, true);
-  assert.equal(el('cta').hidden, true);
+  assert.match(el('b-play').innerHTML, /#i-play/);
   assert.equal(S.advance, 'complete');
   assert.equal(S.source, 'srs');
   stop();
@@ -1599,8 +1908,9 @@ test('Canviar entre un exercici i Escales per acords respecta la pausa i separa 
 test('Els noms catalans es mostren al selector i a la roda desada', () => {
   const { el } = setup({ ...fixed, mode: 'scale', source: 'prog', prog: 'thirds' });
   assert.match(el('quick-mode').innerHTML, />Escales per acords</);
-  assert.match(el('f-prog').innerHTML, />Cicle per trítons</);
-  assert.equal(el('stage-source').textContent, 'Cicle per trítons');
+  assert.match(el('f-prog').innerHTML, />Terceres majors</);
+  assert.match(el('f-prog').innerHTML, />Terceres majors amb dominants</);
+  assert.equal(el('stage-source').textContent, 'Terceres majors');
 });
 
 test('Les repeticions de C9 poden triar les tres escales i mantenen la que s’ha anunciat', () => {
@@ -1707,7 +2017,7 @@ test('El sorteig independent reparteix els valors a parts iguals i permet ratxes
 
 test('Escales per acords allibera el micròfon i en restaura l’estat en tots dos modes', async () => {
   for (const mode of ['arp', 'perm']) for (const enabled of [true, false]) {
-    const { el, ctx, set, tick, play, P, stop } = setup({ ...fixed, countIn: false });
+    const { el, ctx, set, tick, play, P, stop } = setup({ ...fixed, skipCountIn: true });
     let requests = 0, closed = 0;
     ctx.navigator.mediaDevices.getUserMedia = async () => {
       requests++;
@@ -1806,9 +2116,9 @@ test('El pentagrama d’Escales per acords conserva les dimensions amb qualsevol
 test('La franja d’escolta desapareix només a Escales per acords, també en recarregar i en canviar d’acord', async () => {
   const { el, set, play, tick, storage } = setup({
     ...fixed, mode: 'scale', source: 'prog', prog: 'custom', custom: 'C9 F7#5b9 Bmaj7',
-    hints: 'never', beats: 2, bpm: 120, countIn: false
+    hints: 'never', beats: 2, bpm: 120, skipCountIn: true
   });
-  assert.match(html, /id="listening"[^>]*>\s*<div class="ear"[\s\S]*id="b-listen"[\s\S]*id="b-mic"[\s\S]*?<\/button>\s*<\/div>/);
+  assert.match(html, /id="listening"[^>]*>\s*<div class="ear"[\s\S]*id="b-mic"[\s\S]*?<\/button>\s*<\/div>/);
   assert.equal(el('listening').hidden, true);
   assert.equal(el('stage').dataset.mode, 'scale');
   await play();
@@ -1824,6 +2134,7 @@ test('La franja d’escolta desapareix només a Escales per acords, també en re
     await set('mode', mode);
     assert.equal(el('stage').dataset.mode, mode);
     assert.equal(el('listening').hidden, mode === 'scale');
+    assert.equal(el('b-listen').hidden, false);
   }
 });
 
@@ -1857,7 +2168,7 @@ test('El clic d’entrada, la bateria i el baix comparteixen els accents de cada
   for (const [beats, group, strong] of [[5, '3+2', [0, 3]], [5, '2+3', [0, 2]], [7, '2+2+3', [0, 2, 4]],
     [7, '3+2+2', [0, 3, 5]], [9, '3+3+3', [0, 3, 6]], [11, '3+3+3+2', [0, 3, 6, 9]]]) {
     const { ctx, play, tick, sounds, P } = setup({ ...melody, mode: 'arp', beats, groupings: { [beats]: group },
-      style: 'reggae', click: 'always', countIn: true });
+      style: 'reggae', click: 'always', skipCountIn: false });
     const clicks = [], drums = [], A = ctx.AudioEngine;
     const click = A.click, drum = A.scheduleDrums;
     A.click = (...args) => { clicks.push(args); click(...args); };
@@ -1893,18 +2204,19 @@ test('Canviar l’agrupació a mig compàs conserva els accents i la cua fins al
 
 test('L’anticipació només canvia la zona superior i conserva l’ordre dels graus o l’escala', async () => {
   for (const mode of ['arp', 'perm', 'scale']) {
-    const { play, tick, el, P, S, ctx } = setup({ ...melody, mode, beats: 5, countIn: true, source: 'prog',
+    const { play, tick, el, P, S, ctx } = setup({ ...melody, mode, beats: 5, skipCountIn: false, source: 'prog',
       prog: 'custom', custom: 'Dm7 G7 Cmaj7', hints: 'always', permDegs: [1, 3, 5, 7, 11] });
     const [current, next] = P.line;
     const guide = () => mode === 'scale' ? el('chord-guide').textContent
       : el('chord-guide').children.map(c => c.textContent).join(' ');
     const expected = ch => mode === 'scale' ? ctx.I18N.ca['sc.' + ch.info.scaleId]
       : mode === 'perm' ? ch.perm.map(n => n.deg).join(' ') : ch === current ? '1 3 5 7 11' : '1 3 5 7';
-    const start = el('chart').innerHTML;
     assert.equal(S.anticipation, '2');
     assert.match(currentSymbol(el), />D</);
     assert.equal(guide(), expected(current));
-    await play(); tick(2600);
+    await play();
+    const start = el('chart').innerHTML;
+    tick(2600);
     assert.match(el('chord').innerHTML, />D</);
     assert.equal(el('chart').innerHTML, start);
     tick(1500);
@@ -2221,9 +2533,9 @@ test('Silenciar la guia, tornar a escoltar l’acord i fer pausa desconnecten no
 
   audio.cut(0.15);
   assert.equal(audio.previewUntil, 0);
-  assert.equal(fades.length, 8);
+  assert.equal(fades.length, 9);
   assert.ok(fades.slice(2).every(x => x.release === 0.03 && x.time === 0.15));
-  assert.equal(new Set(fades.map(x => x.node)).size, 8);
+  assert.equal(new Set(fades.map(x => x.node)).size, 9);
   tick(600);
   assert.deepEqual(disconnected, fades.map(x => x.node));
 });
@@ -2255,4 +2567,1222 @@ test('Els crèdits ofereixen els tres avisos locals i les tipografies conserven 
     assert.ok(notices.includes(`assets/${name}`), name);
   }
   assert.ok(notices.includes('randomchord.png'));
+});
+
+test('El coixí i el baix de Fàcil duren fins al canvi d’acord, la pausa o l’aturada', async () => {
+  const { play, tick, P, sounds, el, skip, stop } = setup({ ...fixed, style: 'pad', source: 'prog' });
+  await play();
+  const first = sounds.slice();
+  assert.equal(first.length, 10);
+  tick(65000);
+  assert.equal(P.judge.ch.pc, 2);
+  assert.ok(first.every(n => n.end == null));
+  skip();
+  assert.ok(first.every(n => n.end >= 65 && n.end < 66));
+  assert.equal(P.judge.ch.pc, 7);
+  const second = sounds.slice(first.length);
+  assert.equal(second.length, 10);
+  assert.ok(second.every(n => n.end == null));
+  el('b-play').onclick();
+  assert.ok(second.every(n => n.end < 66));
+  tick(1000);
+  await play();
+  assert.equal(sounds.filter(n => n.end == null).length, 10);
+  stop();
+  assert.ok(sounds.every(n => Number.isFinite(n.end)));
+});
+
+test('El blues conserva els quinze acords en dotze compassos i modula en començar el tretzè', async () => {
+  const { play, P, tick, ctx, el } = setup({ ...melody, mode: 'scale', source: 'prog', prog: 'blues', keyMode: 'cycle', beats: 4 });
+  const starts = [];
+  const schedule = ctx.AudioEngine.scheduleChord;
+  ctx.AudioEngine.scheduleChord = (...args) => {
+    const [, info, root,, beats, time] = args;
+    starts.push([root, info.q, beats, Math.round((time - 0.15) * 2)]);
+    schedule(...args);
+  };
+  await play();
+  assert.equal(P.sequence.length, 15);
+  assert.equal(P.line[0].position.bars.length, 12);
+  assert.deepEqual(chartRoots(el), ['C', 'F', 'C', 'GC']);
+  tick(23200);
+  assert.deepEqual(chartRoots(el), ['D', 'G', 'CA', 'DG']);
+  assert.equal(P.judge.ch.position.index, 11);
+  assert.equal(P.judge.ch.position.slot, 1);
+  tick(1000);
+  assert.equal(P.judge.ch.position.index, 0);
+  assert.equal(P.judge.ch.key, 5);
+  assert.deepEqual(starts, [
+    [0,'7',4,0], [5,'7',4,4], [0,'7',4,8], [7,'m7',2,12], [0,'7',2,14],
+    [5,'7',4,16], [5,'7',4,20], [0,'7',4,24], [9,'7',4,28],
+    [2,'m7',4,32], [7,'7',4,36], [0,'7',2,40], [9,'7',2,42], [2,'m7',2,44], [7,'7',2,46],
+    [5,'7',4,48]
+  ]);
+});
+
+test('Canviar la progressió en pausa fa coincidir el primer acord de la franja, la guia i el so', async () => {
+  for (const mode of ['arp', 'perm', 'scale']) for (const advance of ['tempo', 'complete']) {
+    if (mode === 'scale' && advance === 'complete') continue;
+    const { P, el, tick, play, ctx, set } = setup({ ...melody, source: 'prog', style: 'pad', mode, advance });
+    const audio = ctx.AudioEngine;
+    const attacks = [];
+    for (const [fn, pos] of [['drone', 1], ['scheduleChord', 2], ['schedulePermutation', 0]]) {
+      const original = audio[fn];
+      audio[fn] = (...args) => { attacks.push(args[pos]); return original(...args); };
+    }
+    await play(); tick(400);
+    el('b-play').onclick();
+    attacks.length = 0;
+    el('f-prog').onchange({ target: { value: 'blues' } });
+    assert.equal(P.judge.ch.pc, 0);
+    set('progKey', 5);
+    assert.equal(P.judge.ch.pc, 5);
+    set('prog', 'custom');
+    set('custom', 'A7 Dm7 | G7');
+    assert.equal(P.judge.ch.pc, 9);
+    assert.equal(P.line[1].pc, 2);
+    assert.ok(!P.playing && !P.paused);
+    assert.deepEqual(attacks, []);
+    await play(); tick(300);
+    assert.deepEqual(attacks, mode === 'perm' ? [9, 9] : [9]);
+    assert.match(currentSymbol(el), />A</);
+    assert.equal(P.sess.fail, 0);
+  }
+});
+
+test('Tipus, tonalitat, repetició i solista aturen la roda, també durant el compte d’entrada', async () => {
+  for (const [id, value, root] of [['f-prog', 'blues', 0], ['f-key', '5', 7], ['f-keymode', 'fixed', 2], ['f-solo', 'guitar', 2]]) {
+    for (const skipCountIn of [true, false]) {
+      const { play, P, ctx, el, tick, stop } = setup({ ...melody, skipCountIn, source: 'prog', mode: 'scale', solo: 'sax' });
+      await play(); tick(1700);
+      const change = v => el(id).onchange({ target: { value: v } });
+      change(el(id).value);
+      assert.ok(P.playing);
+      change(value);
+      assert.deepEqual([P.playing, P.paused, ctx.AudioEngine.running(), P.turn, P.countIn], [false, false, false, null, 0]);
+      const first = P.judge.ch;
+      assert.equal(first.pc, root);
+      assert.equal(first.position.index, 0);
+      tick(3000);
+      assert.equal(P.judge.ch, first);
+      await play(); tick(skipCountIn ? 300 : 2300);
+      assert.equal(P.judge.ch, first);
+      assert.ok(P.playing);
+      if (id === 'f-solo') assert.equal(P.turn.instrument, value);
+      stop();
+    }
+  }
+});
+
+test('El canvi de tonalitat anul·la l’arrencada pendent d’àudio', async () => {
+  const { ctx, set, P, play, tick } = setup({ ...melody, source: 'prog' });
+  let ready;
+  ctx.AudioEngine.ensure = () => new Promise(resolve => { ready = resolve; });
+  const pending = play();
+  set('progKey', 5);
+  ready(); await pending; tick(2000);
+  assert.ok(!P.playing && !ctx.AudioEngine.running());
+  assert.equal(P.judge.ch.pc, 7);
+});
+
+test('Play aplica la progressió personalitzada encara que no hagin passat els 450 ms d’edició', async () => {
+  const { play, P, el, tick } = setup({ ...melody, source: 'prog', prog: 'custom' });
+  await play(); tick(250);
+  el('b-play').onclick();
+  el('f-custom').value = 'E7 | Am7';
+  el('f-custom').oninput();
+  assert.ok(!P.playing && !P.paused);
+  await play(); tick(550);
+  assert.equal(P.judge.ch.pc, 4);
+  assert.equal(P.line[1].pc, 9);
+});
+
+test('Si el navegador deixa l’àudio suspès, avisa i permet tornar a prémer Play', async () => {
+  const { play, ctx, el, P, tick } = setup(fixed);
+  const Original = ctx.AudioContext;
+  ctx.AudioContext = class extends Original {
+    state = 'suspended';
+    resume() { return new Promise(() => {}); }
+  };
+  const failed = play();
+  tick(5100);
+  await failed;
+  assert.equal(P.playing, false);
+  assert.equal(el('toast').textContent, ctx.I18N.ca['audio.failed']);
+  ctx.AudioEngine.ctx().resume = async function () { this.state = 'running'; };
+  await play();
+  assert.equal(P.playing, true);
+});
+
+test('Si el micròfon només envia zeros, reintenta una vegada amb la mateixa pista sense canviar les preferències', async () => {
+  const { ctx, el, tick, S, P } = setup({ ...fixed, dev: 'entrada' });
+  let opens = 0, retries = 0, stops = 0;
+  const track = {
+    stop() { stops++; },
+    async applyConstraints(audio) {
+      retries++;
+      assert.equal(audio.echoCancellation, true);
+      assert.equal(audio.deviceId.ideal, 'entrada');
+      ctx.frequency = 440;
+    }
+  };
+  ctx.navigator.mediaDevices.getUserMedia = async ({ audio }) => {
+    opens++;
+    assert.equal(audio.channelCount, 1);
+    assert.equal(audio.echoCancellation, false);
+    return { getAudioTracks: () => [track], getTracks: () => [track] };
+  };
+  await el('b-mic').onclick();
+  tick(1999);
+  assert.equal(retries, 0);
+  tick(30);
+  await Promise.resolve();
+  tick(250);
+  assert.equal(P.pitch.midi, 69);
+  assert.equal(ctx.Pitch.fallback, true);
+  assert.equal(el('mic-signal').textContent, ctx.I18N.ca['mic.fallback']);
+  assert.equal(S.aec, false);
+  assert.equal(ctx.Pitch.aec, false);
+  ctx.frequency = 0;
+  tick(5500);
+  assert.equal(ctx.Pitch.noSignal, false);
+  assert.deepEqual([opens, retries], [1, 1]);
+  await el('b-mic').onclick();
+  assert.equal(stops, 1);
+  assert.equal(el('mic-signal').hidden, true);
+});
+
+test('El soroll de fons per sota del llindar és un senyal vàlid i no activa la recuperació', async () => {
+  const { ctx, el, tick } = setup(fixed);
+  let retries = 0;
+  const track = { stop() {}, async applyConstraints() { retries++; } };
+  ctx.navigator.mediaDevices.getUserMedia = async () => ({ getAudioTracks: () => [track], getTracks: () => [track] });
+  ctx.frequency = 220; ctx.amplitude = 0.00001;
+  await el('b-mic').onclick();
+  tick(6100);
+  assert.ok(ctx.Pitch.level > 0 && ctx.Pitch.level < ctx.Pitch.gate());
+  assert.equal(retries, 0);
+  assert.equal(el('mic-signal').hidden, true);
+});
+
+test('L’avís de silenci digital desapareix en arribar el primer senyal i no es reactiva una pista silenciada', async () => {
+  const { ctx, el, tick } = setup();
+  let retries = 0;
+  const track = { muted: true, stop() {}, async applyConstraints() { retries++; } };
+  ctx.navigator.mediaDevices.getUserMedia = async () => ({ getAudioTracks: () => [track], getTracks: () => [track] });
+  await el('w-mic').onclick();
+  tick(5100);
+  assert.equal(retries, 0);
+  assert.equal(ctx.Pitch.noSignal, true);
+  assert.equal(el('w-error').hidden, false);
+  assert.equal(el('w-error').textContent, ctx.I18N.ca['mic.noSignal']);
+  assert.equal(el('mic-signal').textContent, ctx.I18N.ca['mic.noSignal']);
+  track.muted = false;
+  ctx.frequency = 440; tick(120);
+  assert.equal(ctx.Pitch.noSignal, false);
+  assert.equal(el('w-error').hidden, true);
+  assert.equal(el('mic-signal').hidden, true);
+});
+
+test('El micròfon queda connectat a una sortida de guany zero i es desconnecta en aturar-lo', async () => {
+  const { ctx, el } = setup(fixed);
+  const audio = await ctx.AudioEngine.ensure();
+  audio.destination = {};
+  const ends = [];
+  audio.createMediaStreamSource = () => ({ connect() {}, disconnect() { ends.push('entrada'); } });
+  let sink, output;
+  audio.createGain = () => ({ gain: { value: 1 }, connect(dest) { output = dest; }, disconnect() { ends.push('sortida'); } });
+  audio.createAnalyser = () => ({ connect(node) { sink = node; }, disconnect() { ends.push('analitzador'); } });
+  await el('b-mic').onclick();
+  assert.equal(output, audio.destination);
+  assert.equal(sink.gain.value, 0);
+  await el('b-mic').onclick();
+  assert.deepEqual(ends, ['entrada', 'analitzador', 'sortida']);
+});
+
+test('Sense diàlegs natius ni els mètodes recents, s’inicien la benvinguda, el faristol i l’acompanyament', async () => {
+  const { ctx, el, S, play, tick } = setup({ ...melody, v: 8, welcomed: false, style: 'swing', hints: 'always',
+    source: 'prog', prog: 'blues' }, 48000, undefined, true);
+  const welcome = el('dlg-welcome');
+  assert.ok(welcome.open);
+  welcome.submit({ preventDefault() {}, submitter: { value: 'ok' } });
+  assert.equal(S.welcomed, true);
+  el('b-session').onclick();
+  assert.ok(el('panel').open);
+  el('b-close-panel').onclick();
+  assert.ok(!el('panel').open);
+  assert.equal(ctx.Theory.parseChord('B♭7').pc, 10);
+  assert.equal(el('chord-guide').children.length, 4);
+  assert.match(el('staff').innerHTML, /<svg/);
+  await play(); tick(2400);
+  assert.match(currentSymbol(el), />F</);
+});
+
+test('Progressions amaga els tres controls i conserva les preferències en sortir-ne', () => {
+  for (const mode of ['arp', 'perm', 'scale']) {
+    const { el, set, S } = setup({ ...fixed, mode, source: 'fourths' });
+    const advance = S.advance;
+    const visibility = hidden => {
+      for (const id of ['qual-wrap', 'roots-wrap', 'advance-wrap']) assert.equal(el(id).hidden, hidden, id);
+      assert.equal(el('prog-wrap').hidden, !hidden);
+      assert.equal(el('degs-wrap').hidden, mode === 'scale');
+      assert.equal(S.advance, advance);
+    };
+    visibility(false);
+    set('source', 'prog'); visibility(true);
+    set('prog', 'custom'); visibility(true);
+    set('source', 'random'); visibility(false);
+    assert.deepEqual(Array.from(S.roots), [0]);
+    assert.deepEqual(Array.from(S.quals), ['maj7']);
+  }
+});
+
+test('L’exemple personalitzat ocupa dues pàgines i només substitueix una vegada l’exemple antic', () => {
+  const example = sharedBars.custom + ' | Bbm7 Eb7 | Abmaj7 | Dm7b5 G7 | Cmaj7';
+  const { el, S, P, skip, storage, set } = setup({ ...sharedBars, v: 8 });
+  assert.equal(setup().S.custom, example);
+  assert.equal(el('f-custom').value, example);
+  assert.equal(S.custom, example);
+  assert.equal(P.sequence.length, 12);
+  assert.deepEqual(Array.from(P.sequence, p => p.item.pc), [2,7,0,0,5,10,10,3,8,2,7,0]);
+  assert.deepEqual(Array.from(P.sequence, p => p.item.q), ['m7','7','maj7','m7','7','maj7','m7','7','maj7','m7b5','7','maj7']);
+  for (let i = 0; i < 12; i++) {
+    assert.equal(P.judge.ch.position.index, 2 * Math.floor(i / 3) + Number(i % 3 === 2));
+    assert.equal(P.judge.ch.beats, i % 3 === 2 ? 4 : 2);
+    assert.deepEqual(chartRoots(el), i < 6 ? ['DG','C','CF','B'] : ['BE','A','DG','C']);
+    skip();
+  }
+  assert.equal(P.judge.ch.position.index, 0);
+  set('custom', sharedBars.custom);
+  assert.equal(setup({}, 48000, storage).S.custom, sharedBars.custom);
+  assert.equal(setup({ ...sharedBars, v: 8, custom: 'E7 | Am7' }).S.custom, 'E7 | Am7');
+});
+
+test('El signe % allarga l’últim acord vàlid amb les tensions i no copia tot el compàs', () => {
+  const { ctx, el } = setup(sharedBars);
+  const parse = ctx.Theory.parseProgression;
+  const r = parse('{ Dm7 G7♭9(♭13) | % | % Cmaj9 | % % }');
+  assert.deepEqual(Array.from(r.bars, b => b.length), [2, 1, 2, 2]);
+  assert.deepEqual(Array.from(r.chords, c => c.pc), [2, 7, 7, 7, 0, 0, 0]);
+  assert.equal(r.bad.length, 0);
+  for (const chord of r.chords.slice(2, 4)) {
+    assert.equal(chord.q, '7b9');
+    assert.equal(chord.extension, '♭13');
+    assert.equal(chord.repeat, true);
+  }
+  assert.equal(r.chords[6].ninth, true);
+  assert.notEqual(r.chords[5], r.chords[6]);
+  assert.deepEqual(Array.from(parse('C9 % %').bars, b => b.length), [1, 1, 1]);
+  assert.deepEqual(Array.from(parse('% | G7').bad), ['%']);
+  assert.equal(parse('%').chords.length, 0);
+  el('f-custom').value = '%';
+  el('f-custom').onchange();
+  assert.equal(el('custom-status').textContent, ctx.I18N.ca['p.noPrevious']);
+});
+
+test('El signe % allarga l’acord sense repetir l’atac, la guia ni l’avaluació', async () => {
+  const { ctx, el, P, play, tick } = setup({ ...sharedBars, custom: 'Dm7 G7 | % | Cmaj7', anticipation: '1', style: 'pad' });
+  const roots = [], guide = [];
+  for (const [fn, pos, output] of [['scheduleChord', 2, roots], ['schedulePermutation', 0, guide]]) {
+    const original = ctx.AudioEngine[fn];
+    ctx.AudioEngine[fn] = (...args) => { output.push(args[pos]); return original(...args); };
+  }
+  await play(); tick(1820);
+  const prev = P.judge;
+  assert.equal(prev.ch.pc, 7);
+  assert.equal(prev.ch.beats, 6);
+  assert.equal(el('stage').dataset.preview, 'false');
+  assert.match(el('chord').innerHTML, />G</);
+  const hits = prev.hit, guideEvents = prev.events;
+  tick(450);
+  assert.equal(P.judge, prev);
+  assert.equal(P.judge.hit, hits);
+  assert.equal(P.judge.events, guideEvents);
+  assert.equal(P.sess.n, 1);
+  assert.equal(P.judge.ch.position.index, 1);
+  assert.match(currentSymbol(el), /aria-label="Es manté G7".*>%</);
+  assert.match(el('chord').innerHTML, />G</);
+  assert.equal(el('stage').dataset.preview, 'false');
+  tick(1500);
+  assert.equal(el('stage').dataset.preview, 'true');
+  assert.match(el('chord').innerHTML, />C</);
+  tick(600);
+  assert.equal(P.sess.n, 2);
+  assert.deepEqual(roots, [2, 7, 0]);
+  assert.deepEqual(guide, roots);
+});
+
+test('Els ii–V major i menor sostenen la tònica al quart compàs abans de modular', async () => {
+  for (const [prog, quality] of [['ii-V-I', 'maj7'], ['ii-V-i', 'mMaj7']]) {
+    const { P, el, play, tick, stop } = setup({ ...melody, source: 'prog', prog, progKey: 10, keyMode: 'cycle' });
+    await play();
+    assert.equal(P.sequence.length, 4);
+    assert.match(chartCells(el)[3], />%<\/span>/);
+    tick(4200);
+    const tonic = P.judge.ch;
+    tick(2000);
+    const repeated = P.judge.ch;
+    assert.equal(repeated.position.index, 3);
+    assert.equal(repeated, tonic);
+    assert.deepEqual([tonic.pc, tonic.q, tonic.beats], [10, quality, 8]);
+    assert.match(chartCells(el)[3], /aria-current="step".*>%<\/span>/);
+    tick(2000);
+    assert.deepEqual([P.judge.ch.position.index, P.judge.ch.key], [0, 3]);
+    stop();
+  }
+});
+
+test('Rhythm changes enllaça quatre seccions de vuit compassos i modula al compàs 33', async () => {
+  const { P, el, play, tick, stop } = setup({ ...melody, mode: 'scale', source: 'prog', prog: 'rhythm', keyMode: 'cycle' });
+  assert.match(el('stage-source').textContent, /AABA/);
+  const bars = P.judge.ch.position.bars;
+  assert.equal(bars.length, 32);
+  assert.deepEqual(bars.slice(0, 8), bars.slice(24));
+  assert.deepEqual(bars.slice(0, 6), bars.slice(8, 14));
+  assert.equal(bars[15][0].repeat, true);
+  await play();
+  tick(200);
+  for (let bar = 0; bar < 32; bar++) {
+    const ch = P.judge.ch;
+    assert.deepEqual([ch.key, ch.position.index, ch.position.slot], [0, bar, 0]);
+    if (bar >= 16 && bar < 24) {
+      const root = [4, 9, 2, 7][Math.floor((bar - 16) / 2)];
+      assert.deepEqual([ch.pc, ch.q, ch.beats, !!ch.position.item.repeat], [root, '7', 8, !!(bar % 2)]);
+    } else if (bar !== 14 && bar !== 15) {
+      assert.equal(ch.beats, 2);
+    }
+    tick(2000);
+  }
+  assert.deepEqual([P.judge.ch.key, P.judge.ch.position.index, P.judge.ch.pc], [5, 0, 5]);
+  stop();
+});
+
+test('La icona de volum reflecteix els llindars del canal general del mesclador', () => {
+  const { el, set } = setup({ ...melody, vol: { master: 0 } });
+  const icon = el('b-listen');
+  assert.equal(icon.dataset.volume, 'mute');
+  icon.onclick();
+  for (const [v, level] of [[0, 'mute'], [5, 'low'], [25, 'low'], [30, 'medium'], [75, 'medium'], [80, 'high'], [100, 'high']]) {
+    el('quick-mixer').input({ target: { dataset: { k: 'master' }, value: v / 100, nextElementSibling: {}, setAttribute() {} } });
+    assert.equal(icon.dataset.volume, level);
+    assert.equal(icon['aria-label'], 'Mesclador · General ' + v + ' %');
+  }
+  el('b-close-mix').onclick();
+  set('lang', 'en');
+  assert.equal(icon['aria-label'], 'Mixer · Master 100 %');
+});
+
+test('Restablir al mesclador només recupera els set volums i conserva la reproducció', async () => {
+  const { ctx, S, P, el, play, tick, stop, storage } = setup({
+    ...melody, style: 'bossa', bpm: 105, click: 'always', permVoice: false,
+    vol: { master: 0, bass: 0, keys: 0, drums: 0, perm: 0, click: 0, solo: 0 }
+  });
+  assert.doesNotMatch(html, /id="b-preview"/);
+  assert.equal(ctx.I18N.ca['mix.reset'], 'Restablir');
+  await play(); tick(200);
+  const judge = P.judge, expected = { ...setup().S.vol };
+  const apply = ctx.AudioEngine.applyVolumes;
+  let audio;
+  ctx.AudioEngine.applyVolumes = levels => { audio = { ...levels }; apply(levels); };
+  el('b-listen').onclick();
+  el('b-reset-mix').onclick();
+  assert.equal(el('mix-panel').hidden, false);
+  assert.deepEqual(audio, expected);
+  assert.deepEqual({ ...S.vol }, expected);
+  assert.deepEqual(JSON.parse(storage.get('rc2.settings')).vol, expected);
+  assert.deepEqual([S.style, S.bpm, S.click, S.countIn, S.permVoice], ['bossa', 105, 'always', true, false]);
+  assert.equal(el('b-listen').dataset.volume, 'high');
+  assert.match(el('quick-mixer').innerHTML, /data-k="master"[^>]+value="1"/);
+  assert.equal(P.judge, judge);
+  assert.equal(P.judge.hintAt, null);
+  assert.equal(ctx.AudioEngine.previewUntil, 0);
+  assert.ok(P.playing && !P.paused);
+  stop();
+});
+
+test('L’altaveu permet mesclar en directe sense demanar ajuda ni aturar l’acompanyament', async () => {
+  const { ctx, S, P, storage, el, play, tick, stop } = setup({ ...melody, mode: 'scale', source: 'prog', style: 'swing' });
+  await play(); tick(200);
+  const ch = P.judge.ch, mix = el('quick-mixer');
+  const apply = ctx.AudioEngine.applyVolumes;
+  const changes = [];
+  ctx.AudioEngine.applyVolumes = levels => { changes.push({ ...levels }); apply(levels); };
+  el('b-listen').onclick();
+  assert.equal(el('mix-panel').hidden, false);
+  assert.equal(el('b-listen')['aria-expanded'], 'true');
+  const channels = ['bass', 'keys', 'drums', 'perm', 'click', 'solo', 'master'];
+  assert.deepEqual(Array.from(mix.innerHTML.matchAll(/data-k="(\w+)"/g), m => m[1]), channels);
+  for (const [i, k] of channels.entries()) {
+    const before = { ...S.vol }, value = i / 10;
+    const target = { dataset: { k }, value: String(value), nextElementSibling: {}, setAttribute() {} };
+    mix.input({ target });
+    assert.equal(target.nextElementSibling.textContent, i * 10 + ' %');
+    assert.deepEqual(changes[i], { ...before, [k]: value });
+    assert.deepEqual(JSON.parse(storage.get('rc2.settings')).vol, changes[i]);
+  }
+  assert.equal(P.judge.ch, ch);
+  assert.equal(P.judge.hintAt, null);
+  assert.equal(ctx.AudioEngine.previewUntil, 0);
+  ctx.document.keydown({ key: 'Escape' });
+  assert.equal(el('mix-panel').hidden, true);
+  assert.equal(ctx.document.activeElement, el('b-listen'));
+  tick(2000);
+  assert.notEqual(P.judge.ch, ch);
+  stop();
+  const next = setup({ ...JSON.parse(storage.get('rc2.settings')), mode: 'scale', source: 'prog' });
+  assert.equal(next.el('b-listen').hidden, false);
+  next.el('b-listen').onclick();
+  assert.equal(next.el('mix-panel').hidden, false);
+  assert.deepEqual({ ...next.S.vol }, changes[channels.length - 1]);
+  next.el('b-close-mix').onclick();
+  assert.equal(next.ctx.document.activeElement, next.el('b-listen'));
+});
+
+test('Cada canvi d’estil adopta el tempo proposat i permet ajustar-lo després', () => {
+  const { el, S, storage } = setup({ ...melody, bpm: 105 });
+  for (const [style, bpm] of Object.entries({ swing: 140, bossa: 120, reggae: 80, ballad: 70, simple: 80, pad: 80 })) {
+    el('s-style').onchange({ target: { value: style } });
+    assert.equal(S.bpm, bpm);
+    assert.equal(+el('bpm-slider').value, bpm);
+    assert.equal(+el('bpm').textContent, bpm);
+    el('b-faster').onclick();
+    assert.equal(S.bpm, bpm + 1);
+  }
+  assert.equal(setup({}, 48000, storage).S.bpm, 81);
+  el('s-style').onchange({ target: { value: 'ballad' } });
+  assert.equal(S.bpm, 70);
+});
+
+function chooseChart(el, bar, slot = 0) {
+  el('chart').onclick({ target: { closest: () => ({ dataset: { bar: String(bar), slot: String(slot) } }) } });
+}
+
+const markedBar = el => chartCells(el).findIndex(cell => cell.includes('aria-current'));
+
+test('La franja manté els quatre acords i mou el marcador fins al final de cada pàgina', async () => {
+  for (const mode of ['arp', 'perm', 'scale']) {
+    for (const source of ['random', 'fourths', 'srs']) {
+      if (mode === 'scale' && source === 'srs') continue;
+      const { P, el, play, tick } = setup({
+        ...melody, mode, source, beats: 2, roots: [0, 2, 4, 5, 7, 9], quals: ['m7', 'maj7', '7']
+      });
+      await play();
+      tick(200);
+      for (let page = 0; page < 2; page++) {
+        const row = () => el('chart').innerHTML.replace(' aria-current="step"', '');
+        const start = row(), chords = P.line.slice(0, 4);
+        assert.deepEqual(chartRoots(el), Array.from(chords, c => c.info.rootName));
+        for (let i = 0; i < 4; i++) {
+          assert.equal(P.judge.ch, chords[i]);
+          assert.equal(markedBar(el), i);
+          assert.equal(row(), start);
+          tick(700);
+          assert.equal(el('stage').dataset.preview, 'true');
+          assert.equal(row(), start);
+          assert.equal(markedBar(el), i);
+          tick(300);
+        }
+      }
+      assert.equal(markedBar(el), 0);
+    }
+  }
+});
+
+test('A Fàcil, tocar un acord o saltar-lo també mou només el marcador', async () => {
+  const { P, el, play, tick, skip, onNote } = setup({ ...fixed, roots: [0, 2, 4, 5, 7, 9] });
+  const row = chartRoots(el);
+  await play();
+  for (let i = 0; i < 4; i++) {
+    assert.deepEqual(chartRoots(el), row);
+    assert.equal(markedBar(el), i);
+    if (i % 2) skip();
+    else {
+      for (const note of P.judge.targets) onNote(60 + note.pc, 'midi');
+      tick(700);
+    }
+  }
+  assert.equal(markedBar(el), 0);
+  assert.equal(P.qDone, 2);
+  assert.equal(P.sess.pass, 2);
+});
+
+test('En pausa es pot tornar enrere a la mateixa pàgina sense duplicar fitxes de repàs', async () => {
+  const { P, el, play, tick, onNote } = setup({ ...melody, mode: 'arp', beats: 2, roots: [0, 2, 4, 5, 7, 9] });
+  const first = P.line[0], row = chartRoots(el);
+  await play(); tick(200);
+  for (const note of P.judge.targets) onNote(60 + note.pc, 'midi');
+  tick(1200);
+  el('b-play').onclick();
+  assert.equal(P.qDone, 1);
+  const cards = () => [...P.line.filter(ch => ch.fromQueue), ...P.queue].map(ch => ch.pc).sort();
+  const pending = cards();
+  for (const i of [3, 0, 2, 1, 0]) {
+    chooseChart(el, i);
+    assert.equal(markedBar(el), i);
+    assert.deepEqual(chartRoots(el), row);
+    assert.deepEqual(cards(), pending);
+    assert.equal(P.qDone, 1);
+  }
+  assert.equal(P.judge.ch.pc, first.pc);
+  await play(); tick(200);
+  for (const note of P.judge.targets) onNote(60 + note.pc, 'midi');
+  tick(1200);
+  assert.equal(P.qDone, 1);
+  assert.equal(P.sess.pass, 2);
+  assert.equal(markedBar(el), 1);
+});
+
+test('La franja permet triar el quart compàs en aleatori, cicle de quartes i repetició espaiada', async () => {
+  for (const mode of ['arp', 'perm', 'scale']) {
+    for (const source of ['random', 'fourths', 'srs']) {
+      if (mode === 'scale' && source === 'srs') continue;
+      const { P, el, play, tick, stop } = setup({
+        ...melody, mode, source, skipCountIn: false, roots: [0, 2, 4, 5, 7, 9]
+      });
+      const checkChart = () => {
+        assert.equal(chartCells(el).length, 4);
+        assert.ok(chartCells(el).every(cell => cell.includes('class="chart-chord"')));
+        assert.equal(P.judge.ch, P.line[0]);
+      };
+      checkChart();
+      assert.match(chartCells(el)[3], /<button [^>]*data-bar="3"/);
+      const fourth = P.line[3];
+      const row = chartRoots(el);
+      chooseChart(el, 3);
+      checkChart();
+      assert.deepEqual(chartRoots(el), row);
+      assert.equal(markedBar(el), 3);
+      assert.equal(P.judge.ch, fourth);
+      const next = P.line[1];
+      await play(); tick(2000);
+      assert.equal(P.judge.ch, fourth);
+      assert.equal(P.judge.tStart, Infinity);
+      assert.doesNotMatch(el('chart').innerHTML, /<button/);
+      tick(200);
+      assert.equal(P.judge.ch, fourth);
+      assert.equal(P.sess.n, 0);
+      tick(2000);
+      checkChart();
+      assert.equal(markedBar(el), 0);
+      assert.equal(P.judge.ch, next);
+      stop();
+    }
+  }
+});
+
+test('El punt d’entrada segueix la casella triada, el compte d’entrada i la pausa', async () => {
+  assert.doesNotMatch(html, /id="(?:b|i)-skip"/);
+  for (const mode of ['arp', 'perm', 'scale']) {
+    const { ctx, el, P, play, tick, stop } = setup({ ...sharedBars, mode, skipCountIn: false, style: 'pad' });
+    const sounds = [];
+    const playChord = ctx.AudioEngine.scheduleChord;
+    ctx.AudioEngine.scheduleChord = (...args) => { sounds.push(args[2]); playChord(...args); };
+    const preview = () => el('stage').dataset.preview;
+    assert.equal(preview(), 'true');
+    assert.match(el('chart').innerHTML, /<button [^>]*data-bar="0" data-slot="1"/);
+    chooseChart(el, 0, 1);
+    assert.equal(P.judge.ch.pc, 7);
+    assert.equal(P.judge.ch.barOffset, 2);
+    assert.match(currentSymbol(el), />G</);
+    assert.match(el('chord').innerHTML, />G</);
+    assert.equal(preview(), 'true');
+    const chosen = P.judge.ch;
+    await play(); tick(2000);
+    assert.equal(preview(), 'true');
+    assert.doesNotMatch(el('chart').innerHTML, /<button/);
+    chooseChart(el, 1);
+    assert.equal(P.judge.ch, chosen);
+    tick(200);
+    assert.deepEqual(sounds, [7]);
+    assert.equal(P.judge.ch, chosen);
+    assert.equal(preview(), 'false');
+    tick(500);
+    assert.equal(preview(), 'true');
+    assert.match(el('chord').innerHTML, />C</);
+    chooseChart(el, 2);
+    assert.equal(P.judge.ch, chosen);
+    el('b-play').onclick();
+    assert.equal(P.paused, true);
+    assert.match(el('chord').innerHTML, />G</);
+    assert.match(el('chart').innerHTML, /<button/);
+    chooseChart(el, 2, 1);
+    assert.equal(preview(), 'true');
+    assert.match(el('chord').innerHTML, />F</);
+    assert.equal(P.sess.n, 0);
+    await play(); tick(2000);
+    assert.deepEqual(sounds, [7]);
+    tick(200);
+    assert.deepEqual(sounds, [7, 5]);
+    assert.equal(preview(), 'false');
+    stop();
+    assert.equal(preview(), 'true');
+  }
+});
+
+test('Es pot començar en un % i mantenir el to de la volta fins a la barra de repetició', async () => {
+  const { P, el, play, tick, stop } = setup({ ...melody, source: 'prog', prog: 'ii-V-I', progKey: 10, keyMode: 'cycle' });
+  chooseChart(el, 3);
+  assert.match(currentSymbol(el), />%</);
+  assert.equal(P.judge.ch.pc, 10);
+  assert.equal(P.judge.ch.beats, 4);
+  await play(); tick(2200);
+  assert.equal(P.judge.ch.key, 3);
+  el('b-play').onclick();
+  chooseChart(el, 2);
+  assert.equal(P.judge.ch.key, 3);
+  assert.equal(P.judge.ch.pc, 3);
+  assert.equal(P.judge.ch.beats, 8);
+  stop();
+});
+
+test('Triar un acord del repàs conserva totes les fitxes pendents i els encerts', () => {
+  const { P, el, ctx } = setup({ ...fixed, roots: [0, 2, 4, 6, 8, 10] });
+  const cards = () => [...P.line.filter(ch => ch.fromQueue), ...P.queue].map(ch => ch.pc).sort();
+  const before = cards(), target = P.line[2], history = ctx.SRS.exportAll();
+  chooseChart(el, 2);
+  assert.equal(P.judge.ch, target);
+  assert.deepEqual(cards(), before);
+  assert.equal(ctx.SRS.exportAll(), history);
+  assert.equal(P.qDone, 0);
+});
+
+test('Els % encadenats travessen la pàgina i mantenen l’agrupació 3+2 i la mateixa escala', async () => {
+  const { ctx, el, play, tick, P, stop } = setup({ ...sharedBars, mode: 'scale', style: 'bossa', beats: 5,
+    custom: 'C7 | % | % | % | % F7 | Bbmaj7', anticipation: '1' });
+  const changes = [], pulses = [];
+  ctx.AudioEngine.scheduleChord = (st, info, pc, next, beats, time, spb, groups, tied) =>
+    changes.push([pc, next, beats, Array.from(groups), tied]);
+  ctx.AudioEngine.scheduleDrums = (s, t, spb, pos, len, down, alternate) => pulses.push([pos, down, alternate]);
+  await play(); tick(200);
+  const chord = P.judge.ch, scale = el('chord-guide').textContent;
+  for (let b = 0; b < 23; b++) {
+    if (b) tick(500);
+    assert.equal(P.judge.ch, chord);
+    assert.equal(chord.position.index, Math.floor(b / 5));
+    assert.deepEqual(pulses[b], [[0, 1, 2, 0, 1][b % 5], b % 5 === 0, Math.floor(b / 5) % 2 === 1]);
+    if (b < 22) assert.equal(el('chord-guide').textContent, scale);
+    if (b >= 20) assert.match(chartCells(el)[0], /aria-current="step".*>%</);
+  }
+  assert.deepEqual(changes, [[0, 5, 23, [3,2,3,2,3,2,3,2,3], true]]);
+  tick(500);
+  assert.equal(P.judge.ch.pc, 5);
+  assert.equal(P.judge.ch.beats, 2);
+  assert.equal(P.judge.ch.barOffset, 3);
+  stop();
+});
+
+test('Les veus sostingudes travessen el % sense un segon atac, fins i tot si es canvia el tempo', async () => {
+  for (const style of ['pad', 'ballad', 'simple']) {
+    const { P, tick, play, el, sounds, stop } = setup({ ...sharedBars, style, mode: 'arp', custom: 'G7 | % | Cmaj7' });
+    await play(); tick(1150);
+    const voices = sounds.filter(n => n.f);
+    assert.ok(voices.length >= 10);
+    el('bpm-slider').oninput({ target: { value: '60' } });
+    tick(5500);
+    assert.equal(P.judge.ch.pc, 7);
+    assert.equal(P.judge.ch.position.index, 1);
+    assert.equal(sounds.filter(n => n.f).length, voices.length);
+    assert.ok(voices.every(n => n.end >= 7.15));
+    tick(550);
+    assert.equal(P.judge.ch.pc, 0);
+    stop();
+  }
+});
+
+test('El solista es desa a Escales per acords i respecta el nivell anterior en sortir', async () => {
+  const { S, P, set, el, storage, play, tick } = setup({ ...fixed, mode: 'perm', skipCountIn: true });
+  assert.equal(S.solo, 'off');
+  set('solo', 'guitar');
+  assert.equal(S.solo, 'off');
+  assert.equal(S.advance, 'complete');
+  await set('mode', 'scale');
+  set('solo', 'unknown');
+  assert.equal(S.solo, 'off');
+  el('f-solo').onchange({ target: { value: 'guitar' } });
+  assert.equal(S.advance, 'tempo');
+  assert.equal(el('f-solo').value, 'guitar');
+  assert.equal(setup(JSON.parse(storage.get('rc2.settings'))).S.solo, 'guitar');
+  await play(); tick(200);
+  assert.match(el('cardinfo').textContent, /Guitarra 1\/4/);
+  await set('mode', 'perm');
+  assert.equal(S.advance, 'complete');
+  assert.equal(P.judge.solo, false);
+  assert.equal(P.turn, null);
+  assert.ok(P.playing);
+  await set('mode', 'scale'); tick(200);
+  assert.equal(P.turn.instrument, 'guitar');
+});
+
+test('El solista segueix els acords, deixa quatre compassos lliures i reprèn el torn després de la volta', async () => {
+  const { ctx, play, tick, P, el, stop } = setup({ ...melody, mode: 'scale', solo: 'sax', skipCountIn: false,
+    source: 'prog', prog: 'custom', custom: 'Dm7 G7 | Cmaj7 | % | Cm7 F7 | Bbmaj7 | A7', beats: 5, instr: 'Bb' });
+  const calls = [], bass = [];
+  const A = ctx.AudioEngine;
+  A.scheduleSolo = (name, notes, t, spb) => calls.push({ name, notes, t, spb });
+  A.scheduleChord = (_st, info, pc, _n, beats, t) => bass.push({ info, pc, beats, t });
+  await play(); tick(2400);
+  assert.equal(P.turn, null);
+  assert.equal(el('v-practicar').dataset.solo, 'false');
+  assert.equal(calls.length, 0);
+  tick(300);
+  for (let i = 0; i < 9; i++) {
+    assert.equal(P.turn.index, i % 8);
+    assert.equal(el('v-practicar').dataset.solo, String(i % 8 < 4));
+    assert.ok(el('cardinfo').textContent.endsWith((i % 8 < 4 ? 'Saxo ' : 'El teu torn ') + (i % 4 + 1) + '/4'));
+    if (i !== 8) tick(2500);
+  }
+  // El Cmaj7 ja ha resolt i el % no torna a arrencar la frase.
+  assert.deepEqual(calls.map(c => +((c.t - 2.65) * 2).toFixed(6)), [0, 3, 5, 15, 18, 40]);
+  assert.ok(bass.some(c => c.t >= 12.65 && c.t < 22.65));
+  for (const { name, notes, t, spb } of calls) {
+    const ch = bass.find(c => c.t <= t && t < c.t + c.beats * spb);
+    assert.equal(name, 'sax');
+    if (ch.info.scaleId === 'dimHW') {
+      // La disminuïda pot començar a la ♯2, la ♯4 o la 6 per resoldre en parella.
+      const pairs = notes[0].offset === 0 ? ch.info.dimPairs.down : ch.info.dimPairs.up;
+      assert.ok(pairs.some(pair => pair.every((n, i) => n.pc === notes[i].midi % 12)));
+    } else assert.ok(ch.info.tones.some(n => n.pc === notes[0].midi % 12));
+    assert.ok(notes.every(n => ch.info.scale.some(s => s.pc === n.midi % 12)));
+    assert.ok(notes.every(n => t + spb * (n.offset + n.duration) <= ch.t + spb * ch.beats));
+  }
+  assert.equal(P.sess.n, 0);
+  stop();
+  assert.equal(P.turn, null);
+  assert.equal(el('v-practicar').dataset.solo, 'false');
+});
+
+test('Una lligadura que travessa dos relleus manté l’harmonia sense guia ni puntuació', async () => {
+  const { ctx, play, tick, onNote, P, el } = setup({ ...melody, mode: 'scale', solo: 'piano', source: 'prog',
+    prog: 'custom', custom: 'Cmaj7 | % | % | % | % | % | % | % | % | G7', beats: 2 });
+  const A = ctx.AudioEngine, guide = [], solos = [], chords = [];
+  A.scheduleChord = (_s, _i, root) => chords.push(root);
+  A.scheduleSolo = (_v, _n, t) => solos.push(t);
+  A.schedulePermutation = (_r, _s, events) => guide.push(events[0].start);
+  await play(); tick(3200);
+  assert.equal(P.judge.events, null);
+  onNote(60, 'midi');
+  assert.equal(P.judge.hit.size, 0);
+  assert.match(el('cardinfo').textContent, /Piano 4\/4/);
+  tick(1100);
+  assert.equal(P.sess.n, 0);
+  assert.equal(P.judge.solo, false);
+  assert.equal(P.judge.events, null);
+  onNote(60, 'midi');
+  tick(4000);
+  assert.equal(P.judge.solo, true);
+  assert.deepEqual(guide, []);
+  assert.deepEqual(solos, [0.15, 1.15, 2.15, 3.15, 8.15]);
+  assert.deepEqual(chords, [0]);
+  assert.equal(P.sess.n, 0);
+  assert.equal(P.sess.pass, 0);
+});
+
+test('Ni el solista ni la pausa consumeixen fitxes de repàs. El canvi de veu atura la reproducció', async () => {
+  const { ctx, el, set, play, tick, P } = setup({ ...melody, mode: 'scale', source: 'srs', solo: 'trumpet', beats: 2 });
+  await play(); tick(1300);
+  assert.equal(P.turn.index, 1);
+  el('b-play').onclick();
+  tick(2000);
+  assert.ok(P.paused);
+  await play(); tick(200);
+  assert.equal(P.turn.index, 1);
+  set('solo', 'guitar');
+  assert.equal(P.playing, false);
+  assert.equal(P.turn, null);
+  await play(); tick(3250);
+  assert.equal(P.turn.instrument, 'guitar');
+  assert.equal(P.turn.index, 3);
+  assert.equal(P.sess.n, 0);
+  assert.equal(P.qDone, 0);
+  assert.equal(P.queue.length + P.line.filter(ch => ch.fromQueue).length, P.qTotal);
+  tick(1250);
+  assert.equal(P.judge.solo, false);
+  assert.equal(P.sess.n, 0);
+  assert.equal(ctx.SRS.get('perm', 'maj7', 0), null);
+  set('solo', 'off');
+  assert.equal(P.playing, false);
+  tick(1000);
+  assert.equal(P.turn, null);
+  assert.equal(P.sess.n, 0);
+  assert.equal(P.judge.events, null);
+});
+
+test('Els quatre timbres generen frases acotades i deixen aire abans del relleu, de 2/4 a 12/4', () => {
+  const { ctx: { Solo, Theory } } = setup();
+  for (const instrument of Solo.instruments) for (let beats = 2; beats <= 12; beats++) {
+    const state = Solo.phrase();
+    for (let bar = 0; bar < 4; bar++) {
+      const info = Theory.chordInfo(beats % 12, Theory.QUALITY_ORDER[(beats + bar) % Theory.QUALITY_ORDER.length]);
+      const notes = Solo.segment(state, { instrument, info, next: info, transpose: 9, bar, beat: 0,
+        beats, groups: [beats], length: beats, style: 'swing', bpm: beats * 20 });
+      assert.ok(notes.length);
+      let end = 0;
+      for (const n of notes) {
+        assert.ok(n.midi >= 55 && n.midi <= 83 && info.scale.some(s => s.pc === (n.midi + 9) % 12));
+        assert.ok(n.velocity > 0 && n.velocity <= 1 && n.duration > 0);
+        assert.ok(n.offset >= end);
+        end = n.offset + n.duration;
+      }
+      assert.ok(end <= beats - (bar === 3 ? 0.75 : 0));
+      if (bar === 3) assert.ok(info.tones.some(t => t.pc === (notes.at(-1).midi + 9) % 12));
+    }
+  }
+});
+
+test('Permutacions manté la guia i l’avaluació més enllà de vuit compassos amb un solista desat', async () => {
+  const { P, el, play, tick } = setup({ ...melody, v: 10, solo: 'sax', source: 'prog', prog: 'custom',
+    custom: 'Cmaj7 | % | % | % | % | % | % | Dm7 G7 | % | Cmaj7', permDegs: [1, 3, 5, 7, 9] });
+  await play(); tick(14700);
+  assert.equal(P.turn, null);
+  assert.equal(el('stage').dataset.preview, 'true');
+  const announced = degrees(el);
+  assert.equal(announced.length, 5);
+  tick(500);
+  assert.deepEqual(degrees(el), announced);
+  assert.equal(P.judge.events.length, 5);
+  const events = P.judge.events;
+  tick(1000);
+  assert.equal(P.turn, null);
+  assert.equal(P.judge.events, events);
+  assert.ok(P.sess.n > 0);
+});
+
+test('El canvi de tempo reajusta la veu solista i tallar-la manté la marimba', async () => {
+  for (const voice of ['guitar', 'piano', 'sax', 'trumpet']) {
+    const { ctx, tick, sounds } = setup({}, 48000, undefined, true);
+    const audio = ctx.AudioEngine;
+    await audio.ensure();
+    audio.start(120, () => {}, 0);
+    const notes = [60, 63, 67].map((midi, offset) => ({ midi, offset, duration: 1, velocity: 0.75 }));
+    audio.scheduleSolo(voice, notes, 0, 0.5);
+    const first = sounds.find(x => x.f === audio.mtof(60)), end = first.end;
+    tick(250);
+    audio.retime(120, 60, []);
+    assert.ok(Math.abs(first.end - end - 0.25) < 1e-8);
+    tick(400);
+    const second = sounds.find(x => x.f === audio.mtof(63));
+    assert.equal(second.t, 0.75);
+    audio.schedulePermutation(0, [0], [{ start: 0.75, end: 1 }]);
+    const guide = sounds.filter(x => x.f === audio.mtof(60)).at(-1);
+    audio.cutSolo();
+    assert.equal(second.end, 0.65);
+    assert.equal(guide.end, 1);
+    tick(2000);
+    assert.equal(sounds.filter(x => x.f === audio.mtof(67)).length, 0);
+    audio.stop(); audio.cut();
+  }
+});
+
+test('L’ajuda de la disminuïda mostra quatre parelles per sentit només quan està oberta', () => {
+  const { ctx, el, set } = setup({ ...melody, source: 'prog', prog: 'custom', custom: 'C7', hints: 'always' });
+  ctx.crypto = { getRandomValues: bytes => bytes.fill(2) };
+  set('mode', 'scale');
+  const staff = () => el('staff').innerHTML;
+  for (const clef of ['treble', 'bass']) {
+    set('clef', clef);
+    const staves = staff().match(/<svg.*?<\/svg>/g);
+    assert.equal(staves.length, 2);
+    assert.match(staves[0], /Ascendent · C → D♭, D♯ → E, F♯ → G, A → B♭/);
+    assert.match(staves[1], /Descendent · C → B♭, A → G, F♯ → E, D♯ → D♭/);
+    for (const [i, svg] of staves.entries()) {
+      const heads = [...svg.matchAll(/<ellipse cx="([\d.]+)" cy="([\d.]+)"/g)];
+      assert.equal(heads.length, 8);
+      const onBeat = Array.from(svg.matchAll(/<g class="nh( passing)?">/g), m => !m[1]);
+      assert.deepEqual(onBeat, Array.from({ length: 8 }, (_, j) => j % 2 !== i));
+      const arrows = [...svg.matchAll(/class="pair-arrow" d="M([\d. ]+)C([\d. ]+)m/g)];
+      assert.equal(arrows.length, 4);
+      for (const [k, arrow] of arrows.entries()) {
+        const [, from] = arrow[1].split(' ').map(Number);
+        const [, arc1, , arc2, , to] = arrow[2].split(' ').map(Number);
+        assert.ok(from > +heads[2 * k][2] && to > +heads[2 * k + 1][2]);
+        assert.ok(Math.min(arc1, arc2) > Math.max(from, to));
+      }
+      for (let j = 1; j < heads.length; j++) {
+        assert.ok(+heads[j][1] > +heads[j - 1][1]);
+        assert.ok(i === 0 ? +heads[j][2] <= +heads[j - 1][2] : +heads[j][2] >= +heads[j - 1][2]);
+      }
+    }
+    assert.deepEqual(Array.from(el('scale').innerHTML.matchAll(/class="ct">([^<]+)</g), m => m[1]), ['C', 'E', 'G', 'B♭']);
+    set('hints', 'never');
+    assert.doesNotMatch(staff(), /pair-arrow|ellipse/);
+    set('hints', 'always');
+  }
+  set('custom', 'Dmaj7');
+  assert.equal(staff().match(/<svg/g).length, 1);
+  assert.doesNotMatch(staff(), /pair-arrow/);
+});
+
+test('En 5/4 el solista toca les quatre parelles de la disminuïda en pujar i en baixar', () => {
+  const { ctx: { Theory, Solo } } = setup();
+  const state = Solo.phrase();
+  state.direction = 1;
+  const info = Theory.chordInfo(0, '7', () => 'dimHW');
+  const opts = { instrument: 'guitar', info, transpose: 0, beat: 0, length: 5, beats: 5, groups: [3, 2], style: 'bossa', bpm: 120 };
+  const up = Solo.segment(state, { ...opts, bar: 0 });
+  const down = Solo.segment(state, { ...opts, bar: 1 });
+  assert.deepEqual(Array.from(up, n => n.midi), [60, 61, 63, 64, 66, 67, 69, 70]);
+  assert.deepEqual(Array.from(up, n => n.offset), [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4]);
+  assert.deepEqual(Array.from(down, n => n.midi), [72, 70, 69, 67, 66, 64, 63, 61]);
+  assert.deepEqual(Array.from(down, n => n.offset), [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5]);
+});
+
+test('Les parelles del solista respecten l’escala, la transposició, el swing i el límit de l’acord', () => {
+  const { ctx: { Theory, Solo } } = setup();
+  const ascending = [[0, 1], [3, 4], [6, 7], [9, 10]];
+  const descending = [[0, 10], [9, 7], [6, 4], [3, 1]];
+  for (let pc = 0; pc < 12; pc++) for (const transpose of [0, 2, 9, 7]) {
+    const info = Theory.chordInfo(pc, pc % 2 ? '7b9' : '7', () => 'dimHW');
+    for (const instrument of Solo.instruments) for (const direction of [1, -1]) {
+      for (let length = 1; length <= 12; length++) {
+        const up = direction > 0 && length > 1;
+        const bpm = length % 2 ? 150 : 220;
+        const offbeat = bpm > 200 ? 0.6 : 0.66;
+        const notes = Solo.segment({ ...Solo.phrase(), direction }, {
+          instrument, info, transpose, bar: 3, beat: length === 1 ? 1 : 0, length, beats: Math.max(2, length),
+          groups: [Math.max(2, length)], style: 'swing', bpm
+        });
+        assert.ok(notes.length >= 2 && notes.length % 2 === 0);
+        const relative = n => (n.midi + transpose - pc) % 12;
+        let end = 0;
+        for (let i = 0; i < notes.length; i += 2) {
+          const a = notes[i], b = notes[i + 1];
+          assert.ok((up ? ascending : descending).some(([x, y]) => relative(a) === x && relative(b) === y));
+          assert.equal(b.midi - a.midi, up ? 1 : -2);
+          const [weak, strong] = up ? [a, b] : [b, a];
+          assert.equal(weak.offset, Math.floor(a.offset) + offbeat);
+          assert.equal(strong.offset, Math.floor(a.offset) + Number(up));
+          assert.ok(weak.velocity < strong.velocity);
+          assert.ok(a.offset >= end && a.duration > 0 && b.duration > 0 && a.offset + a.duration <= b.offset);
+          end = b.offset + b.duration;
+        }
+        assert.ok(end <= length - (length > 1 ? 0.75 : 0));
+      }
+    }
+  }
+});
+
+test('El solista baixa per la bebop, amb sensible, setena menor i la novena de l’acord', () => {
+  const { ctx: { Theory, Solo } } = setup();
+  const ranges = { guitar: [55, 76], piano: [60, 83], sax: [55, 77], trumpet: [58, 77] };
+  for (const q of ['7', '7b9']) for (let pc = 0; pc < 12; pc++) {
+    const info = Theory.chordInfo(pc, q, () => 'bebop');
+    const steps = [0, 11, 10, 9, 7, 5, 4, q === '7b9' ? 1 : 2];
+    for (const instrument of Solo.instruments) for (const transpose of [0, 2, 9, 7]) {
+      const [low, high] = ranges[instrument];
+      for (let length = 1; length <= 12; length++) {
+        const style = length % 3 ? 'swing' : 'bossa', bpm = length % 2 ? 150 : 220;
+        const offbeat = style === 'bossa' ? 0.5 : bpm > 200 ? 0.6 : 0.66;
+        const notes = Solo.segment(Solo.phrase(), {
+          instrument, info, transpose, bar: 3, beat: length === 1 ? 1 : 0, length,
+          beats: Math.max(2, length), groups: [Math.max(2, length)], style, bpm
+        });
+        assert.ok(notes.length >= (length > 1 ? 3 : 2));
+        assert.equal(notes[0].offset, 0);
+        assert.equal(notes[1].offset, offbeat);
+        if (length > 1) assert.equal(notes[2].offset, 1);
+        let end = 0;
+        for (const [i, note] of notes.entries()) {
+          assert.equal((note.midi + transpose - pc) % 12, steps[i % 8]);
+          assert.ok(!i || notes[i - 1].midi > note.midi);
+          assert.ok(note.midi >= low && note.midi <= high);
+          assert.ok(note.offset >= end && note.duration > 0);
+          end = note.offset + note.duration;
+        }
+        assert.ok(end <= length - (length > 1 ? 0.75 : 0));
+      }
+    }
+  }
+});
+
+test('El % manté una sola baixada bebop durant quatre compassos i el relleu en comença una altra', async () => {
+  const { ctx, P, play, tick, stop, set, el } = setup({ ...melody, solo: 'guitar', source: 'prog',
+    prog: 'custom', custom: 'C7 | % | % | %', beats: 4, style: 'swing' });
+  ctx.crypto = { getRandomValues: bytes => bytes.fill(1) };
+  await set('mode', 'scale');
+  set('hints', 'always');
+  const announced = P.judge.ch.info;
+  assert.equal(announced.scaleId, 'bebop');
+  assert.match(el('staff').innerHTML, /Bebop/);
+  ctx.crypto = { getRandomValues: bytes => bytes.fill(2) };
+  const calls = [];
+  ctx.AudioEngine.scheduleSolo = (_v, notes, t) => calls.push({ notes, t });
+  await play(); tick(200);
+  assert.equal(P.judge.ch.info, announced);
+  tick(16000);
+  assert.deepEqual(calls.map(c => c.t), [0.15, 2.15, 4.15, 6.15, 16.15]);
+  const line = calls.slice(0, 4).flatMap(c => Array.from(c.notes, n => n.midi));
+  assert.deepEqual(line.slice(0, 9), [72, 71, 70, 69, 67, 65, 64, 62, 60]);
+  assert.ok(line.every((m, i) => !i || m < line[i - 1]));
+  assert.equal(calls[4].notes[0].midi, 72);
+  stop();
+});
+
+test('El solista intercala semicorxeres entre dues pulsacions i recupera el swing del motiu', () => {
+  const { ctx } = setup();
+  const { Solo, Theory } = ctx;
+  vm.runInContext('Math.random = () => 0', ctx);
+  const info = Theory.chordInfo(0, 'maj7');
+  const bar = (state, index, bpm = 120, style = 'swing') => Solo.segment(state, {
+    instrument: 'guitar', info, transpose: 0, bar: index, beat: 0, length: 4, beats: 4, groups: [4], style, bpm
+  });
+  const state = Solo.phrase();
+  const line = bar(state, 0), fast = bar(Solo.phrase(), 0, 170);
+  assert.deepEqual(Array.from(line.slice(0, 6), n => n.offset), [0, 0.25, 0.5, 0.75, 1, 1 + 0.66]);
+  assert.equal(line[0].midi, fast[0].midi);
+  assert.equal(line[4].midi, fast[2].midi);
+  for (const [i, n] of line.entries()) {
+    assert.ok(n.midi >= 55 && n.midi <= 76 && info.scale.some(s => s.pc === n.midi % 12));
+    assert.ok(n.duration > 0 && n.offset + n.duration <= (line[i + 1]?.offset ?? 4));
+  }
+  const hasRun = notes => notes.some((n, i) => i && n.offset - notes[i - 1].offset < 0.29);
+  assert.ok(!hasRun(fast));
+  for (let i = 1; i < 4; i++) assert.ok(!hasRun(bar(state, i)));
+  assert.ok(!hasRun(bar(Solo.phrase(), 3)));
+  vm.runInContext('Math.random = () => 0.25', ctx);
+  assert.ok(hasRun(bar(Solo.phrase(), 0)));
+  assert.ok(!hasRun(bar(Solo.phrase(), 0, 120, 'ballad')));
+  assert.ok(!hasRun(bar(Solo.phrase(), 0, 160)));
+});
+
+test('Canviar l’ordre dels acords atura el so i la cua, també durant l’entrada, en pausa i a Fàcil', async () => {
+  for (const [source, dest, mode, advance, countIn, paused] of [
+    ['srs', 'prog', 'perm', 'tempo', false, false],
+    ['prog', 'fourths', 'scale', 'tempo', true, false],
+    ['fourths', 'random', 'arp', 'complete', false, false],
+    ['random', 'srs', 'perm', 'tempo', false, true]
+  ]) {
+    const { ctx, el, set, play, tick, stop, S, P } = setup({ ...melody, mode, advance, source, skipCountIn: !countIn, solo: 'sax' });
+    const audio = ctx.AudioEngine;
+    let cuts = 0;
+    const cut = audio.cut;
+    audio.cut = (...args) => { cuts++; cut(...args); };
+    await play(); tick(350);
+    set('source', source);
+    if (mode === 'scale') set('source', 'srs');
+    assert.ok(P.playing);
+    if (paused) el('b-play').onclick();
+    const before = cuts;
+    el('f-source').onclick({ target: { closest: () => ({ dataset: { v: dest } }) } });
+    assert.ok(cuts > before);
+    assert.deepEqual([S.source, P.sess.source, P.judge.source], [dest, dest, dest]);
+    assert.deepEqual([P.playing, P.paused, audio.running(), P.turn, P.countIn], [false, false, false, null, 0]);
+    const first = P.judge.ch;
+    tick(5000);
+    assert.equal(P.judge.ch, first);
+    assert.equal(P.sess.n, 0);
+    await play(); tick(countIn ? 2300 : 300);
+    assert.equal(P.judge.ch, first);
+    assert.ok(P.playing);
+    stop();
+  }
+});
+
+test('El canvi d’ordre conserva la puntuació anterior i cancel·la un Play pendent del navegador', async () => {
+  const { ctx, set, P, onNote, play, tick } = setup({ ...melody, source: 'srs' });
+  await play(); tick(200);
+  for (const n of P.judge.targets) onNote(60 + n.pc, 'midi');
+  set('source', 'prog');
+  assert.equal(ctx.SRS.history.sessions[0].source, 'srs');
+  assert.equal(ctx.SRS.history.sessions[0].pass, 1);
+  assert.equal(P.sess.n, 0);
+  let ready;
+  ctx.AudioEngine.ensure = () => new Promise(resolve => { ready = resolve; });
+  const pending = play();
+  set('source', 'random');
+  ready(); await pending; tick(2000);
+  assert.equal(P.playing, false);
+  assert.equal(ctx.AudioEngine.running(), false);
+  assert.equal(P.judge.source, 'random');
+});
+
+test('El solista i el seu volum només estan disponibles a Escales per acords, fins i tot amb una preferència desada', async () => {
+  for (const mode of ['arp', 'perm']) {
+    const { ctx, el, S, P, set, tick, play, stop } = setup({ ...melody, source: 'prog', mode, solo: 'trumpet' });
+    const voices = [];
+    ctx.AudioEngine.scheduleSolo = instrument => voices.push(instrument);
+    function check(available) {
+      assert.equal(el('solo-wrap').hidden, !available);
+      assert.equal(el('f-solo').disabled, !available);
+      el('b-listen').onclick();
+      assert.equal(el('quick-mixer').innerHTML.includes('data-k="solo"'), available);
+      el('b-close-mix').onclick();
+    }
+    check(false);
+    set('solo', 'piano');
+    await play(); tick(2500);
+    assert.equal(P.turn, null);
+    assert.equal(P.judge.solo, false);
+    assert.deepEqual(voices, []);
+    await set('mode', 'scale'); tick(250);
+    check(true);
+    assert.equal(S.solo, 'trumpet');
+    assert.deepEqual(voices, ['trumpet']);
+    assert.equal(el('v-practicar').dataset.solo, 'true');
+    tick(1000);
+    assert.equal(el('stage').dataset.preview, 'true');
+    assert.equal(el('v-practicar').dataset.solo, 'true');
+    await set('mode', mode); tick(2500);
+    check(false);
+    assert.equal(el('v-practicar').dataset.solo, 'false');
+    assert.equal(P.turn, null);
+    assert.equal(P.judge.solo, false);
+    assert.deepEqual(voices, ['trumpet']);
+    stop();
+  }
+});
+
+test('El V guia la resolució cap a la fonamental o la tercera del I major o menor en totes les tonalitats', () => {
+  const { ctx: { Theory, Solo } } = setup();
+  for (const instrument of Solo.instruments) for (let key = 0; key < 12; key++) {
+    for (const transpose of [0, 2, 9, 7]) for (const q of ['maj7', 'mMaj7']) {
+      const phrase = Solo.phrase();
+      const tonic = Theory.chordInfo(key, q);
+      const dominant = Theory.chordInfo((key + 7) % 12, q === 'maj7' ? '7' : '7b9');
+      const opts = { instrument, transpose, beat: 0, beats: 4, length: 4, groups: [4], style: 'swing', bpm: 120 };
+      const v = Solo.segment(phrase, { ...opts, bar: 1, info: dominant, next: tonic });
+      const i = Solo.segment(phrase, { ...opts, bar: 2, info: tonic, remaining: 8 });
+      const end = Solo.segment(phrase, { ...opts, bar: 3, info: tonic });
+      const prior = v.at(-1).midi;
+      const degree = (prior + transpose - key + 12) % 12;
+      assert.ok(degree === 11 || degree === 5);
+      assert.equal(i[0].midi - prior, degree === 11 ? 1 : q === 'maj7' ? -1 : -2);
+      assert.equal(i[0].offset, 0);
+      assert.ok(i.length + end.length <= 3);
+      assert.ok(end.length <= 1);
+      const last = end[0] ?? i.at(-1);
+      assert.ok(tonic.tones.slice(0, 2).some(n => n.pc === (last.midi + transpose) % 12));
+      if (end.length) {
+        assert.equal(last.offset, 0);
+        assert.equal(last.midi, i.at(-1).midi - 2);
+        assert.ok(last.duration <= 2);
+      }
+    }
+  }
+});
+
+test('El ii–V–I tanca al tercer compàs o resol al quart sense reiniciar el motiu ni tallar l’acompanyament', async () => {
+  for (const [prog, random] of [['ii-V-I', 0.9], ['ii-V-i', 0], ['custom', 0]]) {
+    const { ctx, play, tick, stop, P, set } = setup({ ...melody, solo: 'piano', source: 'prog', prog,
+      custom: 'Dm7 | G7 | Cmaj7 | Cmaj7', style: 'swing' });
+    const a = ctx.AudioEngine, solos = [], chords = [], guides = [];
+    ctx.crypto = { getRandomValues: bytes => bytes.fill(0) };
+    vm.runInContext('Math.random = () => ' + random, ctx);
+    await set('mode', 'scale');
+    a.scheduleSolo = (_, notes, t) => solos.push({ notes, t });
+    a.scheduleChord = (_s, _i, root, _n, beats) => chords.push([root, beats]);
+    a.schedulePermutation = (_r, _s, events) => guides.push(events[0].start);
+    await play(); tick(8300);
+    assert.deepEqual(chords.slice(0, 3), [[2, 4], [7, 4], [0, prog === 'custom' ? 4 : 8]]);
+    assert.equal(solos[2].t, 4.15);
+    assert.equal(solos.length, random ? 3 : 4);
+    if (!random) {
+      assert.equal(solos[3].notes.length, 1);
+      assert.equal(solos[3].t, 6.15);
+      assert.equal(solos[3].notes[0].midi % 12, 0);
+    }
+    assert.deepEqual(guides, []);
+    assert.equal(P.turn.index, 4);
+    assert.equal(P.sess.n, 0);
+    stop();
+  }
 });

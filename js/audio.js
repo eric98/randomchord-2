@@ -5,9 +5,10 @@
 (function () {
   let ctx = null, master, backing, inputs, kitReady;
   let levels = {};
-  const buses = ['click', 'bass', 'keys', 'drums', 'perm'];
+  const buses = ['click', 'bass', 'keys', 'drums', 'perm', 'solo'];
   const vol = {};
   const SMP = {};
+  const sustained = [];
   const uiQueue = [];
   const mtof = m => 440 * 2 ** ((m - 69) / 12);
   const A = { previewUntil: 0 };
@@ -18,9 +19,21 @@
       const Context = window.AudioContext || window.webkitAudioContext;
       ctx = new Context({ latencyHint: 'interactive' });
       buildMixer();
-      kitReady = renderKit();
     }
-    if (ctx.state !== 'running') await ctx.resume();
+    // El navegador pot deixar resume() pendent si bloqueja la sortida de so.
+    // Permetem reintentar-ho amb un altre gest sense duplicar el mesclador.
+    if (ctx.state !== 'running') {
+      let timer;
+      try {
+        await Promise.race([
+          ctx.resume(),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Àudio suspès')), 5000);
+          })
+        ]);
+      } finally { clearTimeout(timer); }
+    }
+    if (!kitReady) kitReady = renderKit();
     await kitReady;
     return ctx;
   };
@@ -39,17 +52,28 @@
     const compressor = ctx.createDynamicsCompressor();
     const settings = { threshold: -16, ratio: 3, attack: 0.004, release: 0.2 };
     for (const [param, value] of Object.entries(settings)) compressor[param].value = value;
-    compressor.connect(ctx.destination);
+    // El compressor encara pot deixar passar pics quan coincideixen molts atacs.
+    // La corba conserva el senyal fins a ±0,8 i limita suaument els pics a ±0,96.
+    // Dividim per dos a l’entrada perquè WaveShaper només admet l’interval [-1, 1].
+    const limiter = ctx.createWaveShaper();
+    limiter.curve = Float32Array.from({ length: 2049 }, (_, i) => {
+      const x = (i - 1024) / 512;
+      if (Math.abs(x) <= 0.8) return x;
+      return Math.sign(x) * (0.8 + 0.16 * Math.tanh((Math.abs(x) - 0.8) / 0.16));
+    });
+    compressor.connect(gainInto(limiter, 0.5));
+    limiter.connect(ctx.destination);
     master = gainInto(compressor);
     backing = gainInto(master);
 
-    // L’escolta de l’acord va directament al volum general. Només reverberen el teclat i la bateria.
+    // L’escolta de l’acord va directament al volum general.
     const room = ctx.createConvolver();
     room.buffer = impulse(2.2, 2.8);
     room.connect(gainInto(backing, 0.22));
     for (const bus of buses) vol[bus] = gainInto(backing);
     vol.keys.connect(gainInto(room, 0.35));
     vol.drums.connect(gainInto(room, 0.18));
+    vol.solo.connect(gainInto(room, 0.32));
     inputs = openInputs();
     A.applyVolumes(levels);
   }
@@ -57,7 +81,7 @@
   A.applyVolumes = function (values) {
     levels = values;
     if (!master) return;
-    master.gain.value = levels.master ?? 0.8;
+    master.gain.value = levels.master ?? 1;
     for (const bus of buses) vol[bus].gain.value = (levels[bus] ?? 0.7) * 1.1;
   };
 
@@ -81,16 +105,25 @@
     backing.gain.cancelScheduledValues(time);
     backing.gain.setTargetAtTime(1, time, 0.02);
     fadeOut(Object.values(inputs), time, 0.03, 600);
+    for (const node of sustained) node.stop(time + 0.3);
+    sustained.length = 0;
     inputs = openInputs();
   };
 
-  // Canviar la guia no ha de tallar l’acompanyament ni l’escolta de l’acord.
-  A.cutPermutation = function () {
+  // Canviar de guia o de solista manté la resta de la mescla.
+  function cutBus(bus) {
     if (!inputs) return;
-    T.sounds = T.sounds.filter(e => e.bus !== 'perm');
-    fadeOut([inputs.perm], ctx.currentTime);
-    inputs.perm = gainInto(vol.perm);
-  };
+    const now = ctx.currentTime;
+    T.sounds = T.sounds.filter(e => {
+      if (e.bus !== bus) return true;
+      if (e.t > now) e.voice?.cancel();
+      return false;
+    });
+    fadeOut([inputs[bus]], now);
+    inputs[bus] = gainInto(vol[bus]);
+  }
+  A.cutPermutation = () => cutBus('perm');
+  A.cutSolo = () => cutBus('solo');
 
   function impulse(sec, decay) {
     const n = Math.floor(ctx.sampleRate * sec), b = ctx.createBuffer(2, n, ctx.sampleRate);
@@ -199,7 +232,12 @@
       }
     };
   }
-  function bass(m, t, dur, v) {
+  // En mode fàcil, una durada nul·la manté el so fins que A.cut tanca l’acord.
+  function sustain(nodes, t) {
+    for (const node of nodes) node.start(t);
+    sustained.push(...nodes);
+  }
+  function bass(m, t, dur, v, { held } = {}) {
     const f = mtof(m), g = ctx.createGain(), lp = ctx.createBiquadFilter();
     lp.type = 'lowpass'; lp.Q.value = 0.8;
     lp.frequency.setValueAtTime(f * 7 + 250, t); lp.frequency.exponentialRampToValueAtTime(f * 2.2 + 120, t + 0.22);
@@ -207,11 +245,14 @@
     const o2 = ctx.createOscillator(); o2.type = 'sine'; o2.frequency.value = f;
     const g2 = ctx.createGain(); g2.gain.value = 0.7;
     o1.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g); g.connect(inputs.bass);
-    const end = t + Math.max(0.12, dur);
+    const end = dur === null ? null : t + Math.max(0.12, dur);
     attack(g.gain, t, 0.55 * v, 0.01);
-    g.gain.exponentialRampToValueAtTime(0.22 * v, Math.min(t + 0.35, end - 0.04)); g.gain.setTargetAtTime(floorGain, end - 0.03, 0.035);
+    g.gain.exponentialRampToValueAtTime(0.22 * v, end === null ? t + 0.35 : Math.min(t + 0.35, end - 0.04));
+    if (end === null) return sustain([o1, o2], t);
+    const releaseAt = held ? end : end - 0.03;
+    g.gain.setTargetAtTime(floorGain, releaseAt, 0.035);
     for (const o of [o1, o2]) { o.start(t); o.stop(end + 0.25); }
-    return voice([o1, o2], g.gain, end - 0.03, 0.035, 0.25);
+    return voice([o1, o2], g.gain, releaseAt, 0.035, 0.25);
   }
   function ep(m, t, dur, v) {
     const f = mtof(m), car = ctx.createOscillator(), mod = ctx.createOscillator(), mg = ctx.createGain();
@@ -242,16 +283,103 @@
     }
     return { cancel() { for (const o of nodes) o.stop(); } };
   }
-  function pad(m, t, dur, v, preview) {
+
+  // Solista. Pes relatiu dels parcials abans d’aplicar la dinàmica de cada atac.
+  const soloVoices = {
+    guitar: { gain: 0.39, partials: [1, 0.41, 0.14, 0.05, 0.02, 0.09, 0.06, 0.025] },
+    piano: { gain: 0.26, partials: [1, 0.7, 0.43, 0.24, 0.16, 0.095, 0.035, 0.055, 0.035] },
+    sax: { gain: 0.26, partials: [1, 0.59, 0.73, 0.14, 0.27, 0.08, 0.13, 0.065, 0.045] },
+    trumpet: { gain: 0.22, partials: [0.63, 1, 0.81, 0.6, 0.5, 0.38, 0.26, 0.17, 0.12, 0.09, 0.07, 0.05] }
+  };
+  let noiseBuffer;
+  // Un mateix soroll filtrat fa de buf, cop de martellet o fregament de la pua.
+  function soloNoise(out, t, wind, level) {
+    if (!noiseBuffer) {
+      noiseBuffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+      const data = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    }
+    const noise = ctx.createBufferSource(), filter = ctx.createBiquadFilter();
+    noise.buffer = noiseBuffer; noise.loop = true;
+    filter.type = 'bandpass'; filter.frequency.value = wind ? 2300 : 1600;
+    filter.Q.value = 0.8;
+    const g = gainInto(out, level);
+    g.gain.setTargetAtTime(wind ? level * 0.24 : 0, t, wind ? 0.036 : 0.01);
+    noise.connect(filter); filter.connect(g);
+    return noise;
+  }
+
+  function soloTone(instrument, midi, t, dur, v, legato) {
+    const { gain, partials } = soloVoices[instrument];
+    const piano = instrument === 'piano', sax = instrument === 'sax';
+    const wind = sax || instrument === 'trumpet';
+    const f = mtof(midi), end = t + dur, release = wind ? 0.016 : 0.032;
+    const g = gainInto(inputs.solo, 0);
+    const breath = (sax ? 0.95 : 0.32) * (legato ? 0.45 : 1);
+    const nodes = [soloNoise(g, t, wind, wind ? breath : piano ? 0.32 : 0.45)];
+    let dest = g, vibrato;
+    if (wind) {
+      // L’embocadura obre el timbre i el vibrato entra només si la nota s’allarga.
+      dest = ctx.createBiquadFilter(); dest.type = 'lowpass'; dest.Q.value = 0.65;
+      dest.frequency.setValueAtTime(f * (legato ? 4 : 1.6), t);
+      dest.frequency.setTargetAtTime(sax ? 1800 + v * 600 : 2100 + v * 3500, t, sax ? 0.025 : 0.013);
+      dest.frequency.setTargetAtTime(sax ? 1550 : 2700, t + 0.06, 0.13);
+      dest.connect(g);
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = 4.9 + Math.random() * 0.6;
+      vibrato = ctx.createGain(); vibrato.gain.value = 0;
+      vibrato.gain.setTargetAtTime(sax ? 16 : 9, t + 0.16, 0.14);
+      lfo.connect(vibrato); nodes.push(lfo);
+    }
+
+    const scoop = (sax ? -48 : -18) * (0.65 + Math.random() * 0.7);
+    function partial(n, level, cents = 0) {
+      const o = ctx.createOscillator();
+      const amp = gainInto(dest, level * v ** ((n - 1) * 0.25));
+      // El piano estira lleument els parcials aguts i té cordes quasi a l’uníson.
+      o.frequency.value = f * n * (piano ? Math.sqrt(1 + 0.00042 * (n * n - 1)) : 1);
+      if (wind) {
+        o.detune.setValueAtTime(legato ? -6 : scoop, t);
+        o.detune.setTargetAtTime(0, t, sax ? 0.027 : 0.016);
+        vibrato.connect(o.detune);
+      } else {
+        o.detune.setValueAtTime(piano ? cents : 9 * v, t);
+        o.detune.setTargetAtTime(cents, t, 0.027);
+        // En apagar-se la corda, les freqüències altes decauen primer.
+        amp.gain.setTargetAtTime(0, t, (piano ? 1.3 : 0.64) / n ** 1.15);
+      }
+      o.connect(amp); nodes.push(o);
+    }
+    partials.forEach((level, i) => partial(i + 1, level));
+    if (piano) { partial(1, 0.32, 3.4); partial(2, 0.2, -3.1); }
+    g.gain.setTargetAtTime(v * gain, t, wind ? (legato ? 0.004 : sax ? 0.014 : 0.008) : 0.0015);
+    if (wind && dur > 0.10) g.gain.setTargetAtTime(v * gain * 0.76, t + 0.065, 0.11);
+    g.gain.setTargetAtTime(floorGain, end, release);
+    for (const source of nodes) { source.start(t); source.stop(end + 6 * release); }
+    return voice(nodes, g.gain, end, release, 6 * release);
+  }
+  A.scheduleSolo = function (instrument, notes, t, spb) {
+    if (!Object.prototype.hasOwnProperty.call(soloVoices, instrument)) return;
+    notes.forEach(({ midi, offset, duration, velocity = 0.8 }, i) => {
+      if (duration <= 0 || velocity <= 0) return;
+      const prev = notes[i - 1];
+      const legato = prev && midi !== prev.midi && offset - prev.offset - prev.duration < 0.09;
+      schedule('solo', t + offset * spb, duration * spb,
+        (at, dur) => soloTone(instrument, midi, at, dur, velocity, legato));
+    });
+  };
+  function pad(m, t, dur, v, { held, preview } = {}) {
     const f = mtof(m), g = ctx.createGain(), lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400;
     const os = [-6, 6].map(dt => { const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = f; o.detune.value = dt; o.connect(lp); return o; });
     lp.connect(g); g.connect(preview || inputs.keys);
-    const end = t + dur, release = preview ? 0.04 : 0.25;
     attack(g.gain, t, 0.06 * v, preview ? 0.065 : 0.35);
-    g.gain.setValueAtTime(0.06 * v, end - 0.05);
-    g.gain.setTargetAtTime(floorGain, end - 0.05, release);
+    if (dur === null) return sustain(os, t);
+    const end = t + dur, release = preview ? 0.04 : 0.25;
+    const releaseAt = held ? end : end - 0.05;
+    g.gain.setValueAtTime(0.06 * v, releaseAt);
+    g.gain.setTargetAtTime(floorGain, releaseAt, release);
     for (const o of os) { o.start(t); o.stop(end + 6 * release); }
-    return voice(os, g.gain, end - 0.05, release, 6 * release);
+    return voice(os, g.gain, releaseAt, release, 6 * release);
   }
 
   // El patró es decideix per acord. Només es creen nodes per als atacs imminents.
@@ -260,7 +388,7 @@
   function schedule(bus, t, dur, play) {
     const event = { bus, t, end: t + dur, play };
     if (!T.on || t <= ctx.currentTime + LOOKAHEAD) event.voice = play(t, dur);
-    if (T.on || bus === 'perm') T.sounds.push(event);
+    if (T.on || bus === 'perm' || bus === 'solo') T.sounds.push(event);
   }
   function tick() {
     if (!T.on) return;
@@ -335,7 +463,7 @@
     // Les veus queden dins d’una octava, amb la primera entre do3 i si3.
     const positions = Array.from(pitches, bottom => {
       const notes = Array.from(pitches, pc => pc + (pc < bottom ? 60 : 48)).sort((a, b) => a - b);
-      const center = (notes[0] + notes.at(-1)) / 2;
+      const center = (notes[0] + notes[notes.length - 1]) / 2;
       const travel = previous?.length === notes.length
         ? notes.reduce((sum, note, i) => sum + Math.abs(note - previous[i]), 0)
         : 0;
@@ -402,27 +530,34 @@
   };
 
   // Programa el baix i l’harmonia de l’acord. La fonamental es dona en to de concert.
-  A.scheduleChord = function (st, info, conc, nextConc, beats, t, spb, groups) {
-    const instrument = (bus, synth) => (m, at, dur, strength) =>
-      schedule(bus, at, dur, (start, length) => synth(m, start, length, strength));
+  A.scheduleChord = function (st, info, conc, nextConc, beats, t, spb, groups, tied = false) {
+    const instrument = (bus, synth) => (m, at, dur, strength, options) =>
+      schedule(bus, at, dur, (start, length) => synth(m, start, length, strength, options));
     const playBass = instrument('bass', bass), playKeys = instrument('keys', ep), playPad = instrument('keys', pad);
     const s = st.style;
-    if (s === 'click') return;
     const ratio = swingRatio(spb);
     const v = voicing(info, conc, st.voicing); st.voicing = v;
     const fifthOffset = info.tones[2].semis;
     const root = nearest(conc, st.bassPrev ?? 36, 31, 45);
     const fifth = root + fifthOffset <= 50 ? root + fifthOffset : root + fifthOffset - 12;
-    if (s === 'pad') {
-      // El coixí és continu, fins i tot quan hi ha accents interns.
+    // A la balada les veus entren esglaonades, però totes acaben al mateix instant.
+    function pianoBlock(start, duration, accent) {
+      const step = s === 'ballad' ? Math.min(0.035, spb * 0.1) : 0;
+      v.forEach((m, i) => playKeys(m, start + i * step, duration - i * step, 0.6 * accent));
+    }
+    // La lligadura conserva les mateixes veus fins al canvi real d’harmonia.
+    // El baix i el coixí es poden reajustar fins a l’última fracció del darrer temps.
+    if (s === 'pad' || (tied && (s === 'simple' || s === 'ballad'))) {
+      const duration = beats * spb;
       st.bassPrev = root;
-      playBass(root, t, beats * spb * 0.98, 0.7);
-      v.forEach(m => playPad(m, t, beats * spb, 1));
+      playBass(root, t, tied ? duration : duration * 0.98, s === 'pad' ? 0.7 : 0.9, { held: tied });
+      if (s === 'pad') v.forEach(m => playPad(m, t, duration, 1, { held: tied }));
+      else pianoBlock(t, duration, 1);
       return;
     }
     // El baix de swing s’apropa al següent acord al final del tram que li correspon.
     const line = s === 'swing' ? walk(info, conc, nextConc, beats, st.bassPrev) : null;
-    st.bassPrev = line ? line.at(-1) : root;
+    st.bassPrev = line ? line[line.length - 1] : root;
     let offset = 0;
     for (const length of groups) {
       const start = t + offset * spb;
@@ -444,7 +579,8 @@
         }
         // En amalgama, el primer atac de cada grup fixa l’accent. La resta admet síncopes.
         const patterns = (swing ? COMP_SWING : COMP_BOSSA)[length];
-        const pattern = pick(groups.length > 1 ? patterns.filter(p => p[0][0] === 0) : patterns);
+        const accentGroup = groups.length > 1 && !(tied && length === 4);
+        const pattern = pick(accentGroup ? patterns.filter(p => p[0][0] === 0) : patterns);
         for (const [o, d] of pattern) chord(swing ? sw(o, ratio) : o, d, (swing ? 0.75 : 0.65) * (o ? 0.85 : accent));
       } else if (s === 'reggae') {
         low(root, 0, 1.15, accent);
@@ -454,11 +590,7 @@
       } else if (s === 'ballad' || s === 'simple') {
         low(root, 0, 1.8, 0.9 * accent);
         if (length > 2) low(fifth, 2, 1.8, 0.72);
-        if (s === 'simple') chord(0, length * 0.6, 0.6 * accent);
-        else v.forEach((m, i) => {
-          const delay = i * Math.min(0.035, spb * 0.1);
-          playKeys(m, start + delay, length * spb * 0.97 - delay, 0.6 * accent);
-        });
+        pianoBlock(start, length * spb * (s === 'simple' ? 0.6 : 0.97), accent);
       }
       offset += length;
     }
@@ -502,8 +634,9 @@
     backing.gain.cancelScheduledValues(now);
     backing.gain.setTargetAtTime(0.22, now, 0.012);
     backing.gain.setTargetAtTime(1, t + 0.43, 0.055);
-    for (const tone of info.tones) pad(base + tone.semis, t, 0.45, 0.85, inputs.preview);
-    if (ninth) pad(base + 12 + ninth.semis, t, 0.45, 0.85, inputs.preview);
+    const options = { preview: inputs.preview };
+    for (const tone of info.tones) pad(base + tone.semis, t, 0.45, 0.85, options);
+    if (ninth) pad(base + 12 + ninth.semis, t, 0.45, 0.85, options);
     A.previewUntil = t + 0.6 + A.outLat();
   };
   // Acord sostingut del nivell Fàcil.
@@ -513,7 +646,7 @@
     const t = ctx.currentTime + 0.03;
     const v = voicing(info, conc, st.voicing); st.voicing = v;
     const r = nearest(conc, st.bassPrev ?? 36, 31, 45); st.bassPrev = r;
-    bass(r, t, 30, 0.6); v.forEach(m => pad(m, t, 30, 0.9));
+    bass(r, t, null, 0.6); v.forEach(m => pad(m, t, null, 0.9));
   };
   A.mtof = mtof;
   window.AudioEngine = A;

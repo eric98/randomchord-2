@@ -18,6 +18,7 @@
   --paper: #fff8e9;
   --mint: #acf4cf;
   --lilac: #b9c1ff;
+  --solo: #dfbaff;
   --cobalt-ink: light-dark(#1a2aa3, #8d9bff);
   --lemon: #fff100;
   --coral: #ff5d4f;
@@ -27,6 +28,8 @@
   --m3: light-dark(#7383f5, #5d6ff2);
   --m4: light-dark(#4057e0, #929fff);
   --m5: light-dark(#1b2aa8, #cfd5ff);
+  --disabled-bg: light-dark(#c2c6d1, #010208);
+  --disabled-ink: light-dark(#4a5063, #878da3);
   --display: "RC Display", "Noto Music", system-ui, sans-serif;
   --condensed: "RC Condensed", "Noto Music", system-ui, sans-serif;
   --f: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -34,6 +37,42 @@
 }
 :root[data-theme=light] { color-scheme: light }
 :root[data-theme=dark] { color-scheme: dark }
+@supports not (color: light-dark(black, white)) {
+  :root {
+    --bg: #fff8e9;
+    --ink: #0f1222;
+    --muted: #596078;
+    --surface: #f7efe0;
+    --surface2: #e7e9f1;
+    --line: #d8dbe6;
+    --cobalt-ink: #1a2aa3;
+    --m1: #d9dfff;
+    --m2: #aab6ff;
+    --m3: #7383f5;
+    --m4: #4057e0;
+    --m5: #1b2aa8;
+    --disabled-bg: #c2c6d1;
+    --disabled-ink: #4a5063;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0c0d13;
+      --ink: #eef0f8;
+      --muted: #9ba1b9;
+      --surface: #161824;
+      --surface2: #1f2232;
+      --line: #2c3046;
+      --cobalt-ink: #8d9bff;
+      --m1: #353e7e;
+      --m2: #4153c4;
+      --m3: #5d6ff2;
+      --m4: #929fff;
+      --m5: #cfd5ff;
+      --disabled-bg: #010208;
+      --disabled-ink: #878da3;
+    }
+  }
+}
 * { box-sizing: border-box; min-width: 0 }
 [hidden] { display: none !important }
 html, body { margin: 0 }
@@ -91,6 +130,7 @@ main { min-height: 0; overflow: auto }
 
 /* ---------- Faristol ---------- */
 #v-practicar {
+  position: relative;
   display: grid; height: 100%; grid-template-rows: var(--head) clamp(56px, 9.5dvh, 120px) minmax(0, 1fr) auto;
   background: var(--cobalt); color: var(--paper); font-family: var(--display); font-weight: 900;
 }
@@ -121,10 +161,16 @@ main { min-height: 0; overflow: auto }
 .chart.loop-end::after { right: calc(var(--side) * .23 + var(--right)); transform: scaleX(-1) }
 .chart > div { flex: 1; position: relative; display: grid; grid-template-columns: repeat(var(--columns,1), 1fr); grid-auto-rows: 1fr }
 .chart > div + div::before { content: ""; position: absolute; z-index: 1; inset: 6% auto 6% -1px; width: clamp(2px,.21vw,4px); background: var(--night) }
-.chart-chord { display: grid; place-items: center; container-type: size }
+.chart-chord { display: grid; place-items: center; container-type: size; border: 0; padding: 0; background: transparent }
+.chart button:focus-visible { outline: 3px solid var(--cobalt); outline-offset: -4px; box-shadow: none }
+@media (hover: hover) {
+  .chart button:not([aria-current]):hover { background: var(--lilac) }
+}
 .chart [aria-current] { background: var(--lemon) }
 .chart b { font: 900 min(64cqh, calc(99cqw / var(--units)))/1 var(--condensed); white-space: nowrap; letter-spacing: -.035em }
 .chart-chord:not(:only-child) b { font-size: min(68cqh, 49cqw, calc(99cqw / var(--units))) }
+/* L’alteració conserva la seva posició sense fer créixer la caixa de línia del xifrat. */
+.chart .a:not(:empty) { font-size: .94em; line-height: 0; vertical-align: .22em; -webkit-text-stroke: .02em }
 .chart b, .chord { font-variant-numeric: lining-nums; font-synthesis: none }
 .stage {
   --active: var(--lemon); --degrees: #fffdf7;
@@ -132,6 +178,9 @@ main { min-height: 0; overflow: auto }
   container-type: size; padding-inline: var(--left) var(--right);
 }
 .stage[data-preview=true] { --active: var(--lilac); --degrees: var(--lilac) }
+/* El marcador segueix qui toca. El xifrat anticipat conserva el seu propi color. */
+#v-practicar[data-solo=true] .chart [aria-current] { background: var(--solo) }
+#v-practicar[data-solo=true] .stage[data-preview=false] { --active: var(--solo) }
 .stage.empty > :not(#no-roots) { visibility: hidden }
 #no-roots { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; font: 900 24px/1.2 var(--condensed) }
 #b-reveal {
@@ -171,17 +220,21 @@ main { min-height: 0; overflow: auto }
 .stage[data-help=true] .chordwrap { padding: 12cqh 4% 4cqh }
 .hints { min-height: 0; display: grid; grid-template-rows: minmax(0,1fr) auto; padding: 14cqh 4% 3cqh; align-items: center }
 .staffbox { height: 100%; min-height: 0 }
+.staffbox.paired { display: grid; grid-template-rows: repeat(2, minmax(0, 1fr)) }
 .staff { display: block; width: 100%; height: 100%; color: var(--degrees); overflow: visible }
 .staff .sl { stroke: currentColor; stroke-width: 1; opacity: .58 }
+.staff .pair-arrow { fill: none; stroke: var(--lilac); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
 .staff .nh { fill: currentColor }
-.staff .dim { opacity: .45 }
+.stage[data-help=true] .staff { color: white }
 .staff .hit { fill: var(--mint); color: var(--mint) }
-.staff .passing { color: #969dca; fill: currentColor }
+.staff .passing { color: var(--lilac) }
 .staff .acc { fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linejoin: round }
 .scale { margin: 0; font: 600 clamp(13px, 1.38vw, 23px)/1.22 var(--f); text-align: center; color: var(--degrees); text-wrap: balance }
-.scale span { margin-inline: .14em; white-space: nowrap }
-.scale b, .scale .ct { font-weight: 900 }
-.scale small { display: block }
+.scale b { display: block; margin-bottom: .35em; font-weight: 900 }
+.scale span { margin-inline: .16em; white-space: nowrap; color: var(--lilac); font-weight: 400 }
+.scale .ct { font-family: var(--display); font-weight: 900 }
+.stage[data-preview=false] .scale .ct { color: white }
+.scale small { display: block; margin-top: .4em }
 .stage[data-mode=scale] .scale b { display: none }
 .count { display: none; position: absolute; z-index: 1; left: 50%; top: 5%; transform: translateX(-50%); color: var(--paper); line-height: 1; font-size: clamp(22px,6cqh,48px) }
 .count.show { display: block }
@@ -205,7 +258,7 @@ main { min-height: 0; overflow: auto }
 .listening::after { content: ""; height: 2px; position: absolute; bottom: 0; inset-inline: 2%; background: var(--night) }
 .ear { flex: 1 1 28%; max-width: 22em }
 .ear-l, .micbtn, .guide-switch { display: flex; align-items: center; justify-content: center; gap: .45em }
-.ear-ic, .micbtn svg, #b-listen svg { flex: none; width: 1.86em; height: 1.86em }
+.ear-ic, .micbtn svg { flex: none; width: 1.86em; height: 1.86em }
 .ear.off .ear-ic { opacity: .6 }
 /* Reserva l'espai de la nota i dels cents fins i tot durant els silencis. */
 .heard {
@@ -220,11 +273,14 @@ main { min-height: 0; overflow: auto }
 .tuner i { position: absolute; top: -50%; width: 5px; height: 200%; margin-left: -2px; background: var(--coral) }
 .tuner i.in { background: #126729 } .tuner i.idle { opacity: 0 }
 .micbtn, .tbtn, .bpm { border: 0; background: transparent; padding: 0; cursor: pointer; color: inherit; min-height: 42px }
-.micbtn { color: #77766f; padding-right: .4em }
+.micbtn { color: #77766f; padding-inline: 2.4% .4em; border-left: var(--sep); min-height: 38px }
 .lvl { width: 3.8em; overflow: hidden }
 .lvl i { height: 100%; display: block; background: #147328; border-radius: inherit }
 .micbtn.on { color: #11652a } .micbtn.wait { opacity: .6 }
-#b-listen { border-inline: var(--sep); width: 11%; height: 1.85em; font-size: 1em }
+#b-listen[aria-expanded=true], #b-listen:hover { background: #e8e4da }
+.mix-toggle[data-volume=mute] { --wave-near: none; --wave-far: none; --slash: #000 }
+.mix-toggle[data-volume=low] { --wave-near: #93918a; --wave-far: #93918a }
+.mix-toggle[data-volume=medium] { --wave-far: #93918a }
 .guide-switch { cursor: pointer; min-height: 38px; gap: .85em; padding-left: 2.4%; border-left: var(--sep); letter-spacing: -.025em }
 .guide-switch input {
   appearance: none; background: #77766f; cursor: pointer; color: white; margin: 0; flex: none;
@@ -273,9 +329,6 @@ dialog.panel {
 .panel-head h2 { font: 900 29px/1 var(--condensed); margin: 0 }
 #b-close-panel { display: grid; place-items: center; border: 0; background: transparent; padding: 7px; font-size: 28px }
 .fields { display: grid; gap: 20px; padding: 22px calc(21px + var(--right)) calc(20px + var(--bottom)) calc(21px + var(--left)) }
-.cta, .big-play { display: flex; align-items: center; gap: .6em }
-.big-play { font-weight: 700; background: var(--cobalt); color: white; border: none; padding: 12px; border-radius: 6px }
-.cta p { font-size: 13px; margin: 0 }
 .micnote { display: flex; align-items: center; gap: 16px; padding: 14px 16px; border-radius: 14px; border: 2px dashed var(--cobalt); background: var(--surface) }
 .micnote > svg { width: 30px; height: 30px; color: var(--cobalt-ink); flex: none }
 .micnote p { margin: 2px 0 0; color: var(--muted); font-size: 14px }
@@ -284,7 +337,6 @@ dialog.panel {
 .link svg { width: 18px; height: 18px }
 .field { display: grid; gap: 8px }
 .field > label, .card > label, .row2 label, #custom-wrap > label { font-size: 14px; font-weight: 700; color: var(--muted) }
-.field.dim, .dim { opacity: .4; pointer-events: none }
 .seg { display: flex; flex-wrap: wrap; gap: 6px }
 .seg button { min-height: 44px; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); font-size: 15px; font-weight: 600 }
 #f-advance button { flex: 1 }
@@ -293,7 +345,7 @@ dialog.panel {
 #advance-help.tempo-only [data-i18n$=".complete"] { display: none }
 .seg button[aria-pressed=true] { background: var(--cobalt); border-color: var(--cobalt); color: #fff }
 .seg button:disabled {
-  background: light-dark(#c2c6d1, #010208); color: light-dark(#4a5063, #878da3);
+  background: var(--disabled-bg); color: var(--disabled-ink);
   border-color: transparent; opacity: 1; cursor: not-allowed
 }
 .seg.col { display: grid }
@@ -309,8 +361,9 @@ dialog.panel {
 select, textarea, .card input[type=range] { width: 100% }
 select, textarea { font-size: 16px; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); min-height: 44px }
 textarea { resize: vertical; font-family: var(--f) }
-.row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px }
+.row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px }
 .row2 > div { display: grid; gap: 6px }
+@media (max-width: 370px) { .row2 { grid-template-columns: minmax(0, 1fr) } }
 
 .srsbar { margin-bottom: 16px; display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-radius: 14px; background: var(--surface) }
 .srs-txt { display: grid; line-height: 1.25; flex: 0 1 auto }
@@ -398,7 +451,39 @@ input[type=range] { accent-color: var(--cobalt); height: 32px }
 .btn.primary { background: var(--cobalt); color: #fff; border-color: var(--cobalt) }
 .btn.danger { color: var(--coral); border-color: var(--coral) }
 .mixer { display: grid; gap: 4px }
-.mixer label { display: grid; grid-template-columns: 90px minmax(0, 1fr); align-items: center; gap: 10px; font-size: 15px }
+.mixer label { display: grid; grid-template-columns: 5em minmax(0, 1fr) 3.6em; align-items: center; gap: 8px; font-size: 15px }
+.mixer input { width: 100%; margin: 0; cursor: pointer }
+.mixer span:last-child { text-align: right; font-variant-numeric: tabular-nums }
+#mix-panel {
+  position: absolute; z-index: 3; bottom: calc(100% + 8px);
+  inset-inline: calc(2% + var(--left)) calc(2% + var(--right)); margin-inline: auto;
+  width: min(370px, 96% - var(--left) - var(--right));
+  max-height: calc(100vh - 100% - var(--brand-h, 0px) - 16px);
+  max-height: calc(100dvh - 100% - var(--brand-h, 0px) - env(safe-area-inset-top, 0px) - 16px);
+  overflow: auto; overscroll-behavior: contain; padding: 6px 16px 14px;
+  color-scheme: light; background: var(--paper); color: var(--night); border: 2px solid;
+  border-radius: 5px; box-shadow: 0 6px 18px #0003; font: 600 16px/1.3 var(--f);
+}
+.mix-head { display: flex; align-items: center; justify-content: space-between }
+.mix-head h2 { font: 900 24px/1 var(--condensed); margin: 0 }
+#b-close-mix { display: grid; place-items: center; width: 40px; height: 40px; margin-right: -8px; padding: 0; border: 0; background: transparent; font-size: 24px }
+.mixer label:last-child { border-top: 1px solid var(--line); padding-top: 4px; font-weight: 800 }
+#quick-mixer input { height: 38px }
+#b-reset-mix { width: 100%; margin-top: 8px; min-height: 40px; background: var(--cobalt); color: var(--paper); border: 0; border-radius: 3px }
+@media (max-height: 600px) and (min-width: 480px) {
+  /* Restablir ocupa el buit de l’esquerra i el volum general queda a la dreta. */
+  #mix-panel {
+    width: min(650px, 96% - var(--left) - var(--right)); padding-block: 0 8px;
+    display: grid; grid-template-columns: 1fr 1fr; grid-auto-flow: dense; column-gap: 18px;
+  }
+  .mix-head { grid-column: 1 / -1 }
+  #quick-mixer { display: contents }
+  /* Sense solista, el clic aprofita tota la fila i el general continua a baix a la dreta. */
+  #quick-mixer label:nth-child(5):nth-last-child(2) { grid-column: 1 / -1 }
+  #quick-mixer label:last-child { grid-column: 2; padding: 0; border: 0 }
+  #quick-mixer label { font-size: 13px; gap: 5px }
+  #b-reset-mix { margin: 0; align-self: center; min-height: 32px }
+}
 .micstat { display: flex; align-items: center; gap: 8px; font-weight: 700 }
 .micstat .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line) }
 .micstat .dot.on { background: var(--coral); box-shadow: 0 0 0 4px rgb(255 93 79 / .25) }
@@ -408,6 +493,12 @@ input[type=range] { accent-color: var(--cobalt); height: 32px }
 
 /* ---------- Quadres de diàleg ---------- */
 .dlg { border: 0; border-radius: 6px; padding: 24px; width: min(680px, calc(100% - 24px)); max-height: calc(100% - 24px); background: var(--bg); color: var(--ink); box-shadow: 0 30px 80px rgb(0 0 0 / .35) }
+dialog:not([open]) { display: none }
+body.dialog-open::after { content: ""; position: fixed; inset: 0; z-index: 19; background: rgba(8,10,30,.55) }
+dialog.fallback[open] {
+  display: block; position: fixed; z-index: 20; overflow: auto;
+}
+dialog.fallback[open]:not(.panel) { top: 50%; left: 50%; margin: 0; transform: translate(-50%, -50%) }
 .dlg.small { width: min(440px, calc(100% - 24px)) }
 .dlg::backdrop { background: rgb(8 10 30 / .55) }
 .dlg h2 { font-size: 26px; line-height: 1.1 }
@@ -464,6 +555,7 @@ input[type=range] { accent-color: var(--cobalt); height: 32px }
 }
 @media (orientation: portrait), (max-width: 479px) {
   .stage[data-help=true] .music { grid-template-columns: 1fr; grid-template-rows: 63% 37% }
+  .stage[data-mode=scale][data-help=true] .music { grid-template-rows: 53% 47% }
   .chordwrap { padding: max(42px,12cqh) 4% 1cqh; grid-template-rows: 68% 32% }
   .stage[data-help=true] .chordwrap { padding: max(42px,10cqh) 4% 0 }
   .stage { grid-template-rows: minmax(0,1fr) 16% }
@@ -471,7 +563,7 @@ input[type=range] { accent-color: var(--cobalt); height: 32px }
   .stage[data-help=true] .chord-guide { font-size: min(92cqh, calc(100cqw / var(--cells) / var(--digit-width, .83))) }
   .stage[data-mode=scale] .chord-guide { font-size: min(42cqh,8.5cqw) }
   .hints { padding: 2cqh 4% 0 }
-  .scale { font-size: clamp(11px,3.3vw,17px) }
+  .scale { font-size: clamp(13px,3.8vw,19px) }
   .beats { gap: min(5.5cqw,5.5cqh) }
   .beats i { width: min(5.15cqw,4.2cqh) }
   .beats:has(i:nth-child(9)) { gap: 3cqw }
@@ -482,7 +574,7 @@ input[type=range] { accent-color: var(--cobalt); height: 32px }
   #stage-source { display: none }
   .practice-head { font-size: min(5.45vw,26px) }
   .transport {
-    display: grid; grid-template-columns: 15% 11% 11% 1fr; column-gap: 2%; row-gap: 8px;
+    display: grid; grid-template-columns: 16% 12% 1fr 12%; column-gap: 2%; row-gap: 8px;
     min-height: calc(14.8dvh + var(--bottom)); padding: 8px 3% calc(10px + var(--bottom)); font-size: clamp(14px,4.1vw,20px)
   }
   .transport-options { grid-column: 1/-1; width: 100%; display: grid; grid-template-columns: 24fr 33fr 36fr; gap: 4% }
@@ -490,8 +582,9 @@ input[type=range] { accent-color: var(--cobalt); height: 32px }
   .transport .tbtn:not(.sm) { width: 100%; min-width: 0; min-height: 38px }
   .transport .tbtn.play { height: min(5.6dvh,62px) }
   .tbtn.sm { min-height: 1.7em; min-width: 1.7em; font-size: 1.15em }
-  .tempo { border-right: 0; padding-left: 6%; justify-content: space-between }
+  .tempo { padding-inline: 4%; justify-content: space-between }
   #tempo-adjust { right: 0 }
+  #mix-panel { margin-right: 0 }
   .listening { gap: 1.5%; font-size: clamp(11px,3.15vw,16px) }
   .guide-switch { gap: .45em; letter-spacing: -.04em; font-size: .96em; min-height: 26px; padding-left: 1.8% }
   .guide-switch input { width: 2.9em }
@@ -500,8 +593,7 @@ input[type=range] { accent-color: var(--cobalt); height: 32px }
   .heard span { font-size: 10px }
   .tuner { margin-inline: 1.6vw }
   .lvl { width: 7vw }
-  .micbtn { padding-right: 0 }
-  #b-listen { width: 10%; min-height: 26px }
+  .micbtn { padding-inline: 1.8% 0; min-height: 26px }
   .micnote { flex-wrap: wrap }
   .micnote .btn { margin-left: 0 }
 }
@@ -533,13 +625,13 @@ input[type=range] { accent-color: var(--cobalt); height: 32px }
   .stage[data-mode=scale][data-help=false] .chord-guide { font-size: min(27cqh,8cqw) }
   .stage[data-mode=scale][data-help=true] .chord-guide { font-size: min(47cqh,6cqw) }
   .hints { padding: 13cqh 6% 0 1% }
-  .scale { font-size: min(12px,3.1dvh); line-height: 1.1 }
+  .scale { font-size: clamp(11px,3.4dvh,14px); line-height: 1.1 }
   .beats { gap: 4.1cqh }
   .beats i { width: 7cqh }
   #b-reveal { font-size: clamp(12px,3.2dvh,17px); min-height: 27px; padding: .24em .85em; border-width: 1px; right: calc(1.7% + var(--right)) }
   .cardinfo { top: 2cqh; left: 1.4cqw; font-size: min(3.2dvh,14px) }
   .listening { min-height: 12dvh; font-size: clamp(12px,min(2.5vw,3.6dvh),18px) }
-  #b-listen, .guide-switch { min-height: 2em }
+  .micbtn, .guide-switch { min-height: 2em }
   .transport { min-height: calc(14dvh + var(--bottom)); padding-block: 2px calc(2px + var(--bottom)); gap: 1%; font-size: min(2.25vw,4.2dvh) }
   .transport .tbtn:not(.sm) { min-width: 32px; min-height: 34px }
   .transport .tbtn.play { height: 10dvh }
@@ -560,4 +652,33 @@ input[type=range] { accent-color: var(--cobalt); height: 32px }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before { transition: none !important; animation: none !important }
+}
+
+/* Dimensions del faristol quan no hi ha unitats de contenidor o de finestra dinàmica. */
+@supports not (height: 1dvh) {
+  body { --head: clamp(56px, 7.5vh, 90px) }
+  #v-practicar { grid-template-rows: var(--head) clamp(48px, 9.5vh, 120px) minmax(0, 1fr) auto }
+  .listening { min-height: max(48px, 10vh) }
+  .transport { min-height: max(64px, 12vh) }
+  .tbtn.play { height: max(44px, 8vh) }
+  #b-reveal { top: 8px }
+  @media (max-width: 979px), (max-height: 540px) {
+    body { --brand-h: max(40px, 7vh); --head: 42px }
+  }
+}
+@supports not (font-size: 1cqw) {
+  .chart b { font: 900 min(5vh, calc(15vw / var(--units)))/1 var(--condensed) }
+  .chart-chord:not(:only-child) b { font-size: min(4vh, calc(7vw / var(--units))) }
+  .chordwrap, .stage[data-help=true] .chordwrap { padding: 5vh 3% 0 }
+  .chord { font-size: min(25vh, calc(69vw / var(--units))) }
+  .stage[data-help=true] .chord { font-size: min(22vh, calc(35vw / var(--units))) }
+  .chord-guide { font-size: min(8vh, calc(60vw / var(--cells) / var(--digit-width, .83))) }
+  .stage[data-help=true] .chord-guide { font-size: min(7vh, calc(33vw / var(--cells) / var(--digit-width, .83))) }
+  .stage[data-mode=scale] .chord-guide { font: 900 min(4vh, 3.8vw)/1.06 var(--condensed) }
+  .cardinfo { top: 1vh; left: 2vw }
+  .count { font-size: 4vh }
+  .hints { padding: 6vh 5% 1vh }
+  .beats { gap: min(2vw, 2.5vh) }
+  .beats i { width: min(3vw, 2vh); height: min(3vw, 2vh) }
+  .beats i.group { margin-inline-start: 2vw }
 }
