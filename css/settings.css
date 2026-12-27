@@ -66,7 +66,7 @@
 }
 .settings-page .defaults::before { content: "↺"; font: 1.25em/1 system-ui }
 .settings-page .defaults:hover { text-decoration: underline }
-.settings-page :is(.btn, select, .tuning-choice, .seg button) {
+.settings-page :is(.btn, select, .seg button) {
   font: inherit;
   font-size: .95em;
   color: var(--night);
@@ -76,7 +76,7 @@
   padding: .35em .6em;
 }
 .settings-page :is(.btn, .seg button) { background: transparent }
-.settings-page :is(.tuning-choice, select, option) { background: var(--paper); color-scheme: light }
+.settings-page :is(select, option) { background: var(--paper); color-scheme: light }
 .settings-page .seg { gap: .6em }
 .settings-page .seg button { flex: 1 1 auto }
 .settings-page :is(.btn.primary, [aria-pressed=true]) {
@@ -103,12 +103,11 @@
 .settings-page .pref-switch input { order: 1; background-color: #676353; font-size: .9em }
 .settings-page .pref-switch input:checked { background-color: var(--cobalt) }
 
-/* Les seccions i els exemples d’instrument admeten dues línies sense retallar el text. */
-.tuning-choice { display: flex }
-.tuning-choice, .section-choice { position: relative; align-items: center; justify-content: space-between; gap: .5em; text-wrap: balance }
-:is(.tuning-choice, .section-choice)::after { content: ""; border: .28em solid transparent; border-bottom: 0; border-top: .32em solid }
-:is(.tuning-choice, .section-choice) select { position: absolute; inset: 0; opacity: 0; height: 100%; cursor: pointer }
-:is(.tuning-choice, .section-choice):focus-within { outline: 3px solid var(--cobalt); outline-offset: 3px }
+/* El nom de la secció admet dues línies sense retallar el text. */
+.section-choice { position: relative; align-items: center; justify-content: space-between; gap: .5em; text-wrap: balance }
+.section-choice::after { content: ""; border: .28em solid transparent; border-bottom: 0; border-top: .32em solid }
+.section-choice select { position: absolute; inset: 0; opacity: 0; height: 100%; cursor: pointer }
+.section-choice:focus-within { outline: 3px solid var(--cobalt); outline-offset: 3px }
 
 /* El fons i el botó dels lliscadors comparteixen el mateix valor. */
 .settings-page input[type=range] {
@@ -194,45 +193,48 @@
 .settings-page .credit-files { display: flex; flex-wrap: wrap; column-gap: 1em }
 .settings-page .credit-files a { padding-block: .5em }
 
-/* Mòbil vertical */
-@media (max-width: 699px) and (orientation: portrait), (max-width: 479px) {
+/* Mòbil vertical. El selector forma part de la capçalera fixa.
+   Totes les seccions comencen sobre el paper, també la d’escolta. */
+@media (max-width: 699px) and (orientation: portrait) {
+  #v-ajustes { --page-pad: clamp(16px, 5vw, 28px) }
   .settings-layout {
-    --pad: 5vw;
     --gap: clamp(10px, 1.8dvh, 22px);
-    grid-template-columns: auto;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
     font-size: clamp(18px, 5vw, 23px);
   }
-  #settings-nav { padding: var(--gap) var(--pad) 0; background: var(--night) }
+  #settings-nav {
+    padding-block: .25em var(--gap);
+    padding-inline: calc(var(--pad) + var(--left)) calc(var(--pad) + var(--right));
+  }
   #settings-nav button { display: none }
   .section-choice { display: flex; font-size: 1.1em }
-  .settings-page { padding-left: var(--pad) }
+  .section-choice:focus-within { outline: 2px solid var(--paper) }
+  .settings-page { padding-left: calc(var(--pad) + var(--left)) }
   .settings-page :is(.setting-head h2, h2[data-i18n="s.data"], h2[data-i18n="s.keys"]) { display: none }
   .setting-head { order: 1; justify-content: flex-end }
-  #prefs-mic { --gap: clamp(8px, 1.1dvh, 16px); padding-block-start: 0 }
-  .mic-input {
-    margin-inline: calc(-1 * var(--pad));
-    padding: var(--gap) var(--pad);
-    background: var(--night);
-    color: var(--cream);
-    gap: .42em;
-  }
-  .mic-input :is(.help, #micstat) { color: var(--cream) }
+  #prefs-mic { gap: clamp(8px, 1.1dvh, 16px) }
+  .mic-input { gap: .42em }
   .mic-device { grid-template-columns: auto; gap: .25em }
-  #micstat .dot.on { background: var(--lemon) }
-  #mic-level { --level: var(--lilac); --idle: #4a5088; width: 100% }
+  #mic-level { width: 100% }
   #mic-reading { min-height: 2lh }
   .mic-actions { grid-template-columns: minmax(0, 1fr); gap: .3em }
   .mic-actions .pref-switch { padding: 0 }
 }
 
-/* Mòbil horitzontal */
-@media (orientation: landscape) and (max-height: 540px) and (min-width: 480px) {
-  .settings-layout { --gap: 9px; font-size: clamp(16px, 2.35vw, 20px) }
-  #settings-nav { background: var(--night); padding-top: var(--gap) }
-  .section-choice { display: flex; position: sticky; top: 0; z-index: 1 }
-  #settings-nav button[aria-current=true] { display: none }
-  .settings-page :is(select, .tuning-choice, .btn, .seg button), .section-choice { min-height: 36px; border-width: 1.5px }
+/* Mòbil horitzontal. La llista conserva la posició de la secció activa. */
+@media (orientation: landscape) and (max-height: 540px) {
+  .settings-layout {
+    --gap: 9px;
+    grid-template-columns: calc(var(--logo-w, 31vw) + var(--left)) minmax(0, 1fr);
+    font-size: clamp(16px, 2.35vw, 20px);
+  }
+  #settings-nav {
+    background: var(--night);
+    padding: var(--gap) .55em var(--gap) calc(.55em + var(--left));
+    overscroll-behavior-y: contain;
+  }
+  .settings-page :is(select, .btn, .seg button) { min-height: 36px; border-width: 1.5px }
   .settings-page h2 { font-size: 1.3em }
   .settings-page .defaults { min-height: 34px; padding-block: 4px; white-space: nowrap }
   #prefs-mic { --gap: 6px; grid-template-columns: minmax(0, 1fr) auto }
@@ -240,11 +242,22 @@
   #prefs-mic .setting-head h2 { display: none }
   #prefs-mic .setting-head { grid-area: 1 / 2 }
   .mic-input { display: contents }
-  .mic-device { grid-area: 1 / 1; gap: .5em }
+  .mic-device { grid-area: 1 / 1; grid-template-columns: max-content minmax(0, 1fr); gap: .5em }
   .signal-line { column-gap: .35em }
   #mic-level { grid-column: 1/-1; height: .9em; width: 92% }
-  .mic-levels { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.35em; align-items: end }
+  .mic-levels { grid-template-columns: 3fr 4fr; gap: 1.35em; align-items: end }
   .mic-levels label { gap: .35em }
   .mic-actions { gap: .35em 1.35em }
   .mic-actions .pref-switch { padding: 0 }
+}
+
+/* En finestres horitzontals molt estretes deixem tota l’amplada útil als controls. */
+@media (orientation: landscape) and (max-width: 539px) {
+  body[data-view=ajustes] { min-height: 260px }
+  .settings-layout { --pad: 12px }
+  #settings-nav button { overflow-wrap: anywhere }
+  .setting-head { flex-wrap: wrap }
+  #prefs-mic, .mic-levels, .mic-actions { grid-template-columns: minmax(0, 1fr) }
+  #prefs-mic .setting-head { grid-area: auto; order: 1; justify-content: flex-end }
+  .mic-levels, .mic-actions { gap: .4em }
 }

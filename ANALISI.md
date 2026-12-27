@@ -28,6 +28,12 @@ RandomChord ofereix tres maneres de practicar sobre una roda d’acords. L’apl
 | Permutacions | Toca els graus en l’ordre indicat. Pot seguir la marimba, que toca a corxeres, i el cursor. | Compta l’ordre dels graus dins de l’acord. El ritme de la marimba és orientatiu. |
 | Escales | Improvisa amb l’escala suggerida mentre sona l’acompanyament. | La improvisació és lliure i queda fora de la puntuació, l’historial i el repàs. |
 
+### Primer ús i detecció de notes
+
+L’aplicació s’obre directament a **Practicar**. La primera vegada que es mostra **Acords** o **Permutacions**, una pista al costat del micròfon explica com activar la detecció de notes. Es pot començar a tocar sense tancar cap diàleg. El navegador demana permís quan l’intèrpret activa l’entrada, si encara no l’ha concedit. En activar el micròfon per primera vegada, l’aplicació recomana fer servir auriculars.
+
+El panell **? → Instrument i entrada d’àudio** permet configurar el micròfon o el MIDI i relaciona les quatre afinacions **C**, **B♭**, **E♭** i **F** amb exemples d’instruments. En seleccionar **B♭**, per exemple, el xifrat de jazz mostra **Sona CΔ7** i **Llegeixes DΔ7**.
+
 ### Lectura i ajuda
 
 En el mode **Acords**, si es demanen els graus 1, 3, 5 i 7 de Cmaj7, tocar do, mi, sol i un altre do dona tres encerts de quatre. Falta el si. Tant en aquest mode com a **Permutacions**, els graus apareixen sense alteracions al costat del xifrat gran o a sota, segons l’orientació de la pantalla. El xifrat indica les tensions alterades demanades. Els encerts es marquen en verd i els percentatges i les caixes es consulten a **Progrés**.
@@ -36,7 +42,7 @@ L’ajuda comença desactivada. El botó **Ajuda** i la tecla **H** permeten mos
 
 A **Escales**, el nom de l’escala ocupa el lloc dels graus. L’aplicació tria l’escala quan prepara l’acord i la conserva des de l’anticipació fins que sona. Amb l’ajuda activada, el pentagrama mostra en blanc les notes de l’acord i en lila la resta de l’escala, excepte en la disminuïda semitò-to, que té un pentagrama per sentit i fa servir el color per marcar el ritme. Els noms de les notes de l’acord apareixen en negreta, fins i tot quan tots els noms es mostren en lila durant l’anticipació. La bebop es llegeix en sentit descendent des de l’octava superior. Les altres escales comencen a la fonamental i pugen.
 
-En aquest mode, l’acompanyament canvia d’acord al ritme marcat. A **Seqüència** es pot triar **Progressions**, **Cicle de quartes** o **Aleatori**. El nivell sempre és **Normal** i s’amaga **Canvi d’acord**. La repetició espaiada queda bloquejada. El micròfon s’apaga i les caselles de la nota detectada i del micròfon deixen pas al selector d’instrument del solista. En sortir d’**Escales**, es recupera l’estat anterior del micròfon.
+En aquest mode, l’acompanyament canvia d’acord al ritme marcat. A **Seqüència** es pot triar **Progressions**, **Cicle de quartes** o **Aleatori**. El nivell sempre és **Normal** i s’amaga **Canvi d’acord**. La repetició espaiada queda bloquejada. El micròfon s’apaga i les caselles de la nota detectada i del micròfon deixen pas al menú i a l’interruptor del solista. En sortir d’**Escales**, es recupera l’estat anterior del micròfon.
 
 ### Durada i acompanyament
 
@@ -49,7 +55,7 @@ En aquest mode, l’acompanyament canvia d’acord al ritme marcat. A **Seqüèn
 - Si el nombre d’acords coincideix amb el de grups del compàs, cada acord ocupa un grup. En els altres casos, els temps es reparteixen tan uniformement com és possible i els primers acords reben els temps sobrants. Si hi ha més acords que temps, els que sobren passen al compàs següent.
 - Cada canvi d’acord inicia una permutació i una avaluació noves als modes amb puntuació. La bateria, el metrònom i els cercles mantenen la posició dins del compàs. A **Permutacions**, primer es barregen tots els graus seleccionats disponibles. Després, a **Normal**, la guia, la pantalla i l’avaluació es limiten a dues notes per temps disponible. Es conserva l’ordre complet per si s’allarga l’acord o es passa a **Fàcil**.
 - A **Configuració → Pràctica**, l’anticipació avança el xifrat gran, els graus o el nom de l’escala i el pentagrama un o dos temps abans del canvi, o des del primer temps del compàs. Es pot desactivar. Quan es tria un o dos temps, l’anticipació respecta el primer temps de l’acord que sona. La franja superior marca l’acord que sona en groc durant el torn del músic i en lila durant el del solista. Quan el xifrat i els graus anticipats apareixen en lila, la barra de la guia desapareix encara que la marimba continuï tocant la permutació anterior. La puntuació segueix l’acord que sona i la consulta de l’ajuda visual s’atribueix a l’acord del pentagrama.
-- A **Fàcil**, l’acord es manté fins que s’han encertat tots els graus o se salta manualment. Els selectors de compàs i agrupació queden desactivats.
+- A **Fàcil**, l’acord es manté fins que s’han encertat tots els graus o se salta manualment. Si no hi ha cap entrada activa, un avís indica que cal activar el micròfon o connectar un dispositiu MIDI per avançar automàticament. Els selectors de compàs i agrupació queden desactivats.
 
 En tots els modes, el marcador recorre una pàgina de quatre compassos fixos. La pantalla conserva els compassos ja tocats mentre la cua de so continua avançant. Amb la pràctica aturada o en pausa, es pot escollir el punt d’entrada a la franja superior. El xifrat gran queda en lila fins que sona l’acord. Les fitxes de repàs saltades continuen pendents i tornar enrere conserva les mateixes fitxes.
 
@@ -57,7 +63,7 @@ L’aplicació combina síntesi amb mostres enregistrades. La marimba i el clic 
 
 Quan el músic canvia l’ordre dels acords, el tipus de progressió, la tonalitat, l’opció **En repetir** o el solista, l’aplicació tanca l’intent en curs i atura la reproducció. També ho fa en editar la progressió personalitzada.
 
-La cua d’acords, l’àudio, l’avaluació i les caixes de Leitner comparteixen el to real. L’afinació de l’instrument només afecta la lectura. Si es passa de piano a trompeta en si bemoll mentre sona Cmaj7, el xifrat passa a Dmaj7 sense interrompre l’acompanyament. L’editor de progressions mostra els acords en el to escrit i els converteix al to real quan es desen.
+La cua d’acords, l’àudio, l’avaluació i les caixes de Leitner comparteixen el to real. El selector d’afinació es troba a l’esquerra de la franja crema en tots tres exercicis. La tria entre **C**, **B♭**, **E♭** i **F** només afecta la lectura. Si es passa de piano a trompeta en si bemoll mentre sona Cmaj7, el xifrat passa a Dmaj7 sense interrompre l’acompanyament. L’editor de progressions mostra els acords en el to escrit i els converteix al to real quan es desen.
 
 En les progressions, la grafia de l’acord es calcula a partir de la tonalitat escrita i del grau. Les tòniques majors de B♭, A♭, D♭ i E♭ s’escriuen amb bemolls, també en les modulacions per terceres majors. El ii–V de D♭ major és E♭−7 A♭7. Sobre F♯ major es manté G♯−7 C♯7 i sobre B major, C♯−7 F♯7. A les rodes pròpies, els enllaços ii–V i V–I ajuden a identificar canvis de tonalitat. Un maj7 que no sigui el I ni el IV de la tonalitat vigent indica una nova tònica. L’editor conserva el text original en el to de concert.
 
@@ -196,7 +202,7 @@ Els salts i els contratemps queden per sota de la mostra en aquest exercici. Els
 
 ### Timbres enregistrats i sons locals
 
-A **Escales**, l’interruptor de **Solista · Cada quatre compassos** activa els selectors **Articulació** i **Instrument**. Quan s’apaga, els dos queden bloquejats i conserven la tria. El selector d’instrument agrupa les quatre veus de síntesi i les set veus enregistrades en quatre famílies, **Guitarra**, **Piano**, **Saxo** i **Trompeta**. L’opció **Carrega un instrument** permet obrir un so del dispositiu.
+A **Escales**, l’interruptor **Solista** activa el botó que mostra el músic i el so seleccionats. El botó obre un menú amb els selectors **Articulació** i **Instrument** i la indicació **Torns de quatre compassos**. En desactivar el solista, el menú es bloqueja i conserva la tria. El selector d’instrument agrupa les quatre veus de síntesi i les set veus enregistrades en quatre famílies, **Guitarra**, **Piano**, **Saxo** i **Trompeta**. L’opció **Carrega un instrument** permet obrir un so del dispositiu.
 
 Parker selecciona el saxo alt Weresax, Baker la trompeta VSCO 2 CE, Metheny la guitarra de jazz i Hancock el piano de club. Es pot canviar el timbre manualment i recuperar el predeterminat tornant a triar el músic. **Lliure** conserva el timbre actual. La tessitura depèn de l’instrument. Per comparar timbres convé mantenir la mateixa articulació, progressió, velocitat i volum.
 
@@ -261,6 +267,8 @@ Les rodes ii–V–I major i ii–V–i menor allarguen la tònica amb `%` al qu
 **Terceres majors** enllaça tres acords de setena major i allarga el tercer amb `%`. **Terceres majors amb dominants** intercala els dominants i reserva el quart compàs per al ii–V del primer acord de la volta següent. Cada volta conserva la tonalitat actual i la de destí. El motor transporta el primer acord a la tonalitat de destí i hi calcula el segon i el cinquè graus. Per exemple, la volta en mi comença amb `Cmaj7`, de manera que la fila anterior acaba amb `Dm7 G7`. Així, fins i tot amb **Tonalitat a l’atzar**, la franja, l’anticipació i l’acompanyament comparteixen la mateixa cadència. Triar un altre punt d’entrada dins la volta conserva el destí.
 
 ## Com es reprèn el repàs
+
+A **Normal**, l’acompanyament continua encara que el micròfon estigui apagat i no hi hagi cap entrada MIDI connectada. Els acords i les permutacions que passen sense cap entrada activa no compten com a intents, no afecten el percentatge d’encerts i no modifiquen les caixes de Leitner.
 
 Cada combinació de mode amb puntuació, tipus d’acord i fonamental té una fitxa. Per exemple, C9 comparteix fitxa amb C7 i C7♭9 en té una de pròpia. La cua combina acords pendents i nous. Quan s’esgota, el reforç dona més pes als acords amb pitjors resultats.
 

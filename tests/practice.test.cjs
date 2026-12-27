@@ -140,7 +140,8 @@ test('Arrencada en català, migració i canvi d’idioma persistent', () => {
   const { ctx, S, el, set, storage } = setup();
   assert.equal(S.mode, 'arp');
   assert.equal(ctx.document.documentElement.lang, 'ca');
-  assert.equal(el('dlg-welcome').open, true);
+  assert.ok(!el('dlg-welcome').open);
+  assert.equal(el('input-tip').hidden, false);
   assert.equal(setup({ lang: 'es', v: 2, bpm: 105 }).S.lang, 'ca');
   for (const dict of Object.values(ctx.I18N)) {
     assert.deepEqual(Object.keys(dict).sort(), Object.keys(ctx.I18N.ca).sort());
@@ -149,6 +150,26 @@ test('Arrencada en català, migració i canvi d’idioma persistent', () => {
   for (const [, k, text] of html.matchAll(/data-i18n="([^"]+)">([^<]+)/g)) assert.equal(text, ctx.I18N.ca[k], k);
   set('lang', 'en');
   assert.equal(setup(JSON.parse(storage.get('rc2.settings'))).S.lang, 'en');
+});
+
+test('El diagnòstic d’àudio es pot consultar sense micròfon i només s’actualitza quan està obert', async () => {
+  const { ctx, el, tick } = setup(fixed);
+  const clock = await ctx.AudioEngine.ensure();
+  ctx.location.hash = '#configuracio';
+  ctx.hashchange();
+  const panel = el('audio-diagnostics');
+  panel.open = true;
+  panel.ontoggle();
+  assert.equal(el('audio-late').textContent, 'Atacs amb retard · 0 (0 descartats)');
+  assert.equal(el('audio-gaps').textContent, 'Talls de sortida · Sense dades del navegador');
+  clock.playbackStats = { underrunEvents: 3 };
+  tick(1050);
+  assert.equal(el('audio-gaps').textContent, 'Talls de sortida · 3');
+  panel.open = false;
+  clock.playbackStats.underrunEvents++;
+  tick(1050);
+  assert.equal(el('audio-gaps').textContent, 'Talls de sortida · 3');
+  assert.equal(ctx.Pitch.on, false);
 });
 
 test('Les repeticions i les octaves no sumen punts. Aturar conserva un acord parcial', async () => {
@@ -250,9 +271,93 @@ test('Cada estil programa àudio i avança sobre la roda ii–V–I', async () =
   }
 });
 
-test('La benvinguda permet provar el micròfon, desar l’afinació i tornar-hi des de l’ajuda', async () => {
+test('La primera pista es pot ignorar i no torna a aparèixer després de recarregar', async () => {
+  const { ctx, el, storage, P, play } = setup();
+  assert.equal(ctx.micOptions, undefined);
+  assert.ok(el('tip-alternative').hidden);
+  ctx.document.pointerdown({ target: { closest: () => null } });
+  assert.ok(el('input-tip').hidden);
+  assert.ok(setup({}, 48000, storage).el('input-tip').hidden);
+  assert.ok(setup({ welcomed: true }).el('input-tip').hidden);
+  await play();
+  assert.ok(P.playing);
+  assert.ok(el('input-tip').hidden);
+  assert.equal(ctx.micOptions, undefined);
+});
+
+test('Escales reserva la pista per al primer exercici avaluable i només ofereix MIDI si està disponible', async () => {
+  const { ctx, S, el, set } = setup({ mode: 'scale' });
+  assert.ok(el('input-tip').hidden && !S.welcomed);
+  ctx.navigator.requestMIDIAccess = async () => ({ inputs: new Map([['1', { name: 'Piano MIDI' }]]) });
+  set('mode', 'perm');
+  assert.equal(el('input-tip').dataset.kind, 'intro');
+  assert.ok(!el('input-tip').hidden && !el('tip-alternative').hidden);
+  await el('tip-midi').onclick({ currentTarget: el('tip-midi') });
+  assert.ok(el('input-tip').hidden);
+  assert.equal(el('midi-res').textContent, 'Piano MIDI');
+  assert.equal(ctx.micOptions, undefined);
+  assert.equal(S.headphonesShown, false);
+});
+
+test('Només la primera activació correcta del micròfon mostra el consell dels auriculars', async () => {
+  const { ctx, S, el, tick, storage } = setup();
+  const getMic = ctx.navigator.mediaDevices.getUserMedia;
+  ctx.navigator.mediaDevices.getUserMedia = async () => { throw { name: 'NotAllowedError' }; };
+  await el('tip-mic').onclick();
+  assert.ok(el('input-tip').hidden && !S.headphonesShown);
+  ctx.navigator.mediaDevices.getUserMedia = getMic;
+  ctx.frequency = 440;
+  await el('b-mic').onclick();
+  assert.ok(ctx.Pitch.on && S.headphonesShown);
+  assert.ok(!el('input-tip').hidden && !el('tip-headphones').hidden && el('tip-actions').hidden);
+  tick(5600);
+  assert.ok(el('input-tip').hidden);
+  const next = setup({}, 48000, storage);
+  await next.el('b-mic').onclick();
+  assert.ok(next.ctx.Pitch.on && next.el('input-tip').hidden);
+});
+
+test('Al nivell Fàcil, l’avís d’entrada es pot tancar sense sortir de la pràctica', async () => {
+  const { ctx, el, play, P, tick } = setup(fixed);
+  await play();
+  const first = P.judge;
+  assert.equal(el('input-tip').dataset.kind, 'easy');
+  assert.equal(el('tip-purpose').textContent, ctx.I18N.ca['tip.easy']);
+  el('tip-close').onclick();
+  tick(5000);
+  assert.ok(P.playing && P.judge === first && el('input-tip').hidden);
+  assert.equal(P.sess.n, 0);
+  await el('b-mic').onclick();
+  await el('b-mic').onclick();
+  assert.equal(el('input-tip').dataset.kind, 'easy');
+  assert.ok(!el('input-tip').hidden);
+});
+
+test('La pista desapareix amb la reproducció, amb Esc o en sortir de Practicar', async () => {
+  const { ctx, el, play, P } = setup();
+  await play();
+  assert.ok(P.playing && el('input-tip').hidden);
+  const other = setup();
+  other.ctx.document.keydown({ key: 'Escape', preventDefault() {} });
+  assert.ok(other.el('input-tip').hidden && !other.ctx.Pitch.on);
+  const third = setup();
+  third.ctx.location.hash = '#progres';
+  third.ctx.hashchange();
+  assert.ok(third.el('input-tip').hidden);
+  assert.equal(ctx.micOptions, undefined);
+});
+
+function openInputs(el) {
+  el('b-about').onclick();
+  el('b-welcome').onclick();
+  assert.ok(el('dlg-welcome').open);
+}
+
+test('La guia permet provar el micròfon i desar l’afinació', async () => {
   const { ctx, el, S, storage } = setup();
   assert.equal(ctx.micOptions, undefined);
+  openInputs(el);
+  assert.deepEqual(Array.from(el('w-instr').innerHTML.matchAll(/<b>(.*?)<\/b>/g), m => m[1]), ['C', 'B♭', 'E♭', 'F']);
   assert.equal(el('w-mic')['aria-pressed'], 'false');
   await el('w-mic').onclick();
   assert.equal(el('w-mic').textContent, ctx.I18N.ca['mic.off']);
@@ -261,6 +366,7 @@ test('La benvinguda permet provar el micròfon, desar l’afinació i tornar-hi 
   assert.equal(ctx.Pitch.on, false);
   el('w-instr').onclick({ target: { closest: () => ({ dataset: { v: 'Bb' } }) } });
   assert.equal(S.instr, 'Bb');
+  assert.equal(el('s-instr').value, 'Bb');
   el('dlg-welcome').close();
   const next = setup({}, 48000, storage);
   assert.equal(next.S.instr, 'Bb');
@@ -275,6 +381,7 @@ test('La benvinguda permet provar el micròfon, desar l’afinació i tornar-hi 
 test('L’exemple de lectura respecta el xifrat i l’afinació sense modificar l’acord real', () => {
   for (const [notation, suffix] of [['jazz', 'Δ7'], ['letters', 'maj7']]) {
     const { el, P } = setup({ notation, permDegs: [1, 3, 5, 7, 9] });
+    openInputs(el);
     const start = P.judge.ch;
     for (const [v, root] of [['Bb', 'D'], ['Eb', 'A'], ['F', 'G'], ['C', 'C']]) {
       el('w-instr').onclick({ target: { closest: () => ({ dataset: { v } }) } });
@@ -288,7 +395,7 @@ test('L’exemple de lectura respecta el xifrat i l’afinació sense modificar 
   }
 });
 
-test('La benvinguda mostra la detecció en tots els modes i desactiva les entrades a Escales', () => {
+test('La guia mostra la detecció en tots els modes i desactiva les entrades a Escales', () => {
   const { ctx, el, set } = setup({ ...fixed, mode: 'scale' });
   ctx.navigator.requestMIDIAccess = async () => { throw new Error(); };
   for (const mode of ['scale', 'perm', 'arp', 'scale']) {
@@ -305,8 +412,9 @@ test('La benvinguda mostra la detecció en tots els modes i desactiva les entrad
   }
 });
 
-test('La benvinguda i Configuració comparteixen la connexió MIDI i els avisos', async () => {
+test('La guia i Configuració comparteixen la connexió MIDI i els avisos', async () => {
   const { ctx, el } = setup();
+  openInputs(el);
   assert.equal(el('w-midi').disabled, true);
   assert.equal(el('b-midi').disabled, true);
   assert.equal(el('w-midi-res').hidden, false);
@@ -331,6 +439,7 @@ test('La benvinguda i Configuració comparteixen la connexió MIDI i els avisos'
 
 test('Si es denega el micròfon, es veu l’avís i es pot tocar amb MIDI', async () => {
   const { ctx, el, play, P } = setup({ ...fixed, welcomed: false });
+  openInputs(el);
   ctx.navigator.mediaDevices.getUserMedia = async () => { throw { name: 'NotAllowedError' }; };
   await el('w-mic').onclick();
   assert.equal(el('w-error').hidden, false);
@@ -481,6 +590,163 @@ const chartCells = el => Array.from(el('chart').innerHTML.matchAll(/<div [^>]+>(
 const chartRoots = el => chartCells(el).map(cell => Array.from(cell.matchAll(/class="r">([^<]+)</g), m => m[1]).join(''));
 const melody = { ...fixed, mode: 'perm', advance: 'tempo', skipCountIn: true, bpm: 120, style: 'simple' };
 
+async function connectMidi(ctx, el, keyboard = { name: 'Piano MIDI' }) {
+  const access = { inputs: new Map() };
+  if (keyboard) access.inputs.set('1', keyboard);
+  ctx.navigator.requestMIDIAccess = async () => access;
+  await el('b-midi').onclick();
+  return access;
+}
+
+test('Sense entrada, Acords i Permutacions avancen sense puntuar ni modificar el repàs', async () => {
+  for (const mode of ['arp', 'perm']) for (const source of ['srs', 'prog', 'fourths', 'random']) {
+    const { ctx, P, play, tick, stop } = setup({ mode, source, welcomed: true });
+    const first = P.judge.ch;
+    Object.assign(ctx.SRS.ensure(mode, first.q, first.pc), { box: 4, n: 3, ok: 3 });
+    const before = ctx.SRS.exportAll();
+    await play(); tick(10000);
+    assert.ok(P.playing && P.judge.ch !== first);
+    assert.equal(P.qDone, 0);
+    assert.equal(P.sess.n, 0);
+    assert.equal(P.sess.notesTotal, 0);
+    stop();
+    assert.equal(ctx.SRS.exportAll(), before);
+  }
+});
+
+test('Activar el micròfon a mig acord no penalitza aquell silenci, però el següent ja compta', async () => {
+  const { ctx, P, el, play, tick, stop } = setup({ ...melody, beats: 2 });
+  await play(); tick(500);
+  await el('b-mic').onclick();
+  assert.ok(ctx.Pitch.on);
+  tick(900);
+  assert.equal(P.sess.n, 0);
+  tick(1000);
+  assert.equal(P.sess.fail, 1);
+  stop();
+  assert.equal(ctx.SRS.history.sessions[0].n, 1);
+});
+
+test('L’entrada es comprova quan sona l’acord, independentment del compte inicial i del retard del detector', async () => {
+  const { ctx, P, el, play, tick } = setup({ ...melody, beats: 2, skipCountIn: false });
+  await play(); tick(500);
+  await el('b-mic').onclick();
+  // El primer acord sona dels 1.150 als 2.150 ms. El detector encara pot confirmar notes fins als 2.280 ms.
+  tick(1700);
+  assert.ok(P.pending);
+  await el('b-mic').onclick();
+  tick(200);
+  assert.equal(P.sess.fail, 1);
+  tick(1000);
+  assert.equal(P.sess.fail, 1);
+  assert.equal(ctx.SRS.get('perm', 'maj7', 0).n, 1);
+});
+
+test('Un tall del micròfon no penalitza l’acord interromput ni els que sonen fins que es recupera', async () => {
+  const { ctx, el, play, tick, P } = setup({ ...melody, beats: 2 });
+  const track = { muted: false, stop() {} };
+  ctx.navigator.mediaDevices.getUserMedia = async () => ({ getAudioTracks: () => [track], getTracks: () => [track] });
+  await el('b-mic').onclick();
+  await play(); tick(500);
+  track.muted = true; track.onmute();
+  tick(2000);
+  assert.equal(P.sess.n, 0);
+  track.muted = false; track.onunmute();
+  tick(1000);
+  assert.equal(P.sess.n, 0);
+  tick(1000);
+  assert.equal(P.sess.fail, 1);
+});
+
+test('Desactivar el micròfon amb un acord incomplet no registra cap errada en aturar o canviar d’acord', async () => {
+  for (const wait of [0, 1000]) {
+    const { ctx, el, play, tick, P, stop } = setup({ ...melody, mode: 'arp', beats: 2 });
+    const before = ctx.SRS.exportAll();
+    await el('b-mic').onclick();
+    await play(); tick(200);
+    ctx.frequency = ctx.AudioEngine.mtof(60);
+    tick(200);
+    assert.equal(P.judge.hit.size, 1);
+    await el('b-mic').onclick();
+    tick(wait);
+    stop();
+    assert.equal(ctx.SRS.exportAll(), before);
+  }
+});
+
+test('El permís MIDI sol no activa l’avaluació. Connectar i desconnectar un teclat canvia quins acords compten', async () => {
+  const { ctx, el, play, tick, P, stop } = setup({ ...melody, beats: 2 });
+  const access = await connectMidi(ctx, el, { state: 'disconnected' });
+  assert.equal(ctx.Pitch.midiNames.length, 0);
+  await play(); tick(1400);
+  assert.equal(P.sess.n, 0);
+  const keyboard = { name: 'Piano MIDI' };
+  access.inputs.set('1', keyboard);
+  access.onstatechange();
+  tick(1000);
+  assert.equal(P.sess.n, 0);
+  tick(1000);
+  assert.equal(P.sess.fail, 1);
+  keyboard.onmidimessage({ data: [0x90, 60 + P.judge.targets[0].pc, 100] });
+  assert.equal(P.judge.hit.size, 1);
+  access.inputs.clear();
+  access.onstatechange();
+  tick(2000);
+  assert.equal(P.sess.n, 1);
+  stop();
+  assert.equal(ctx.SRS.history.sessions[0].n, 1);
+});
+
+test('Desactivar el micròfon manté l’avaluació si queda un teclat MIDI connectat', async () => {
+  const { ctx, el, play, tick, P } = setup({ ...melody, beats: 2 });
+  const keyboard = { name: 'Piano MIDI' };
+  await connectMidi(ctx, el, keyboard);
+  await el('b-mic').onclick();
+  await play(); tick(200);
+  const [first, ...rest] = P.judge.targets;
+  const press = note => keyboard.onmidimessage({ data: [0x90, 60 + note.pc, 100] });
+  press(first);
+  await el('b-mic').onclick();
+  rest.forEach(press);
+  tick(1200);
+  assert.equal(P.sess.pass, 1);
+  assert.equal(ctx.SRS.get('perm', 'maj7', 0).box, 2);
+});
+
+test('Escales continua sense puntuació amb un teclat MIDI connectat', async () => {
+  const { ctx, el, play, tick, stop } = setup({ ...melody, mode: 'scale', source: 'prog', beats: 2 });
+  const keyboard = { name: 'Piano MIDI' };
+  await connectMidi(ctx, el, keyboard);
+  const before = ctx.SRS.exportAll();
+  await play(); tick(200);
+  keyboard.onmidimessage({ data: [0x90, 60, 100] });
+  tick(2400);
+  stop();
+  assert.equal(ctx.SRS.exportAll(), before);
+});
+
+test('Practicar mostra les quatre afinacions, en tradueix el nom i recorda la selecció', () => {
+  const { el, set, storage } = setup({ ...melody, instr: 'Eb' });
+  const stage = html.slice(html.indexOf('id="stage"'), html.indexOf('id="listening"'));
+  assert.doesNotMatch(stage, /stage-foot|id="s-instr"/);
+  assert.match(html.slice(html.indexOf('id="listening"'), html.indexOf('id="ear"')), /id="s-instr"/);
+  assert.doesNotMatch(html.slice(html.indexOf('id="v-ajustes"')), /id="s-instr"|tuning-choice/);
+  const tuning = el('s-instr');
+  const options = () => Array.from(tuning.innerHTML.matchAll(/<option value="([^"]+)">([^<]+)<\/option>/g), m => [m[1], m[2]]);
+  assert.deepEqual(options(), [
+    ['C', 'C · Concert'], ['Bb', 'B♭ · Transposat'], ['Eb', 'E♭ · Transposat'], ['F', 'F · Transposat'],
+  ]);
+  assert.equal(tuning.value, 'Eb');
+  set('lang', 'es');
+  assert.deepEqual(options()[0], ['C', 'C · Concierto']);
+  assert.deepEqual(options()[2], ['Eb', 'E♭ · Transpuesto']);
+  set('lang', 'en');
+  assert.equal(tuning.value, 'Eb');
+  assert.deepEqual(options()[2], ['Eb', 'E♭ · Transposed']);
+  tuning.onchange({ target: { value: 'F' } });
+  assert.equal(setup({}, 48000, storage).el('s-instr').value, 'F');
+});
+
 test('Canviar l’afinació en directe només transposa la lectura i conserva el rellotge i els encerts', async () => {
   const { ctx, el, set, play, tick, stop, P, S, onNote } = setup({ ...melody, notation: 'letters', mode: 'arp',
     source: 'prog', prog: 'custom', custom: 'Cmaj7 | Fmaj7 | G7 | Cmaj7', hints: 'always' });
@@ -539,7 +805,7 @@ test('La lectura en si bemoll conserva la tonalitat de la roda, l’escala triad
   assert.match(el('detail').innerHTML, /D · F♯ · A · C♯/);
 });
 
-test('En mode Fàcil, transposar i restablir l’instrument no talla la marimba ni reinicia el coixí', async () => {
+test('En mode Fàcil, transposar i restablir Lectura conserva la guia i el coixí', async () => {
   const { ctx, set, play, tick, el, P } = setup({ ...melody, advance: 'complete' });
   await play(); tick(100);
   const events = P.judge.events;
@@ -549,6 +815,8 @@ test('En mode Fàcil, transposar i restablir l’instrument no talla la marimba 
   set('instr', 'Bb');
   assert.equal(chartRoots(el)[0], 'D');
   await el('defaults-instr').onclick();
+  assert.equal(chartRoots(el)[0], 'D');
+  el('s-instr').onchange({ target: { value: 'C' } });
   assert.equal(chartRoots(el)[0], 'C');
   assert.equal(P.judge.events, events);
 });
@@ -1474,12 +1742,13 @@ test('Configuració sincronitza el menú i el selector compacte en canviar de se
   }
   picker.value = 'prefs-instr';
   picker.onchange();
+  assert.equal(el('settings-name').textContent, 'Lectura');
   set('lang', 'en');
   assert.equal(picker.value, 'prefs-instr');
   assert.deepEqual(visible(), ['prefs-instr']);
   assert.match(picker.innerHTML, />Listening</);
-  assert.equal(el('settings-name').textContent, 'Instrument and reading');
-  assert.deepEqual(menu.filter(b => b.getAttribute('aria-current') === 'true').map(b => b.textContent), ['Instrument and reading']);
+  assert.equal(el('settings-name').textContent, 'Reading');
+  assert.deepEqual(menu.filter(b => b.getAttribute('aria-current') === 'true').map(b => b.textContent), ['Reading']);
 });
 
 test('Configuració restableix cada grup per separat i manté el progrés', async () => {
@@ -1495,7 +1764,7 @@ test('Configuració restableix cada grup per separat i manté el progrés', asyn
   assert.equal(S.instr, 'Bb');
   assert.ok(S.ramp);
   await el('defaults-instr').onclick();
-  assert.deepEqual([ctx.document.documentElement.lang, S.instr, S.clef, S.notation], ['ca', 'C', 'treble', 'jazz']);
+  assert.deepEqual([ctx.document.documentElement.lang, S.instr, S.clef, S.notation], ['ca', 'Bb', 'treble', 'jazz']);
   await el('b-mic').onclick();
   await el('defaults-mic').onclick();
   assert.equal(ctx.Pitch.on, true);
@@ -1507,6 +1776,8 @@ test('Configuració restableix cada grup per separat i manté el progrés', asyn
   assert.deepEqual([S.thr, S.newPer, S.soft, S.outFail, S.recordAll], [1, 8, false, false, true]);
   el('quick-mixer').input({ target: { dataset: { k: 'master' }, value: '0.1', nextElementSibling: {}, setAttribute() {} } });
   await el('defaults-all').onclick();
+  assert.equal(S.instr, 'C');
+  assert.equal(el('s-instr').value, 'C');
   assert.equal(S.style, 'swing');
   assert.equal(JSON.parse(storage.get('rc2.settings')).vol.master, 1);
   assert.equal(S.bpm, 135);
@@ -2438,9 +2709,10 @@ test('El sorteig independent reparteix els valors a parts iguals i permet ratxes
   }
 });
 
-test('El micròfon es controla des de la pantalla principal i la benvinguda, sense duplicar-lo a Seqüència', async () => {
+test('El micròfon es controla des de la pantalla principal i la guia, sense duplicar-lo a Seqüència', async () => {
   const { ctx, el } = setup(fixed);
   assert.doesNotMatch(html, /micnote|mic\.title|mic\.body/);
+  openInputs(el);
   await el('w-mic').onclick();
   assert.equal(ctx.Pitch.on, true);
   assert.equal(el('b-mic')['aria-pressed'], 'true');
@@ -2550,8 +2822,11 @@ test('El selector del solista és al faristol i el panell de seqüència només 
   const { ctx, el, set } = setup({ ...fixed, mode: 'scale' });
   const faristol = html.slice(html.indexOf('id="listening"'), html.indexOf('<dialog'));
   const panell = html.slice(html.indexOf('id="panel"'), html.indexOf('</dialog>', html.indexOf('id="panel"')));
-  assert.match(faristol, /Solista · Cada quatre compassos[\s\S]*id="f-articulation"[\s\S]*id="f-solo"[\s\S]*id="solo-enabled"/);
-  assert.doesNotMatch(faristol, /solo-preview|Prova el so/);
+  assert.match(faristol, /<button(?=[^>]*id="solo-toggle")[^>]*aria-controls="solo-panel"/);
+  const opcions = faristol.slice(faristol.indexOf('id="solo-panel"'), faristol.indexOf('id="solo-voice"'));
+  assert.match(opcions, /id="f-articulation"[\s\S]*id="f-solo"[\s\S]*id="solo-edit"/);
+  assert.match(opcions, /data-i18n="solo.turns"[^>]*>Torns de quatre compassos</);
+  assert.doesNotMatch(faristol, /Solista · Cada quatre compassos|solo-preview|Prova el so/);
   assert.match(panell, /id="f-source"/);
   assert.doesNotMatch(panell, /solo|source-help/);
   for (const [lang, arp, scale, title] of [
@@ -2566,11 +2841,65 @@ test('El selector del solista és al faristol i el panell de seqüència només 
   }
 });
 
+test('El resum del solista reflecteix l’articulació i l’instrument, també quan es trien per separat', () => {
+  const { el, set, storage } = setup({ ...melody, mode: 'scale' });
+  const summary = el('solo-summary');
+  el('solo-enabled').change({ target: { checked: true } });
+  assert.equal(summary.textContent, 'Lliure · Guitarra');
+  el('f-articulation').onchange({ target: { value: 'parker' } });
+  assert.equal(summary.textContent, 'Charlie Parker · Saxo alt');
+  assert.match(el('f-solo').innerHTML, /Saxo alt · Weresax/);
+  set('lang', 'es');
+  assert.equal(summary.textContent, 'Charlie Parker · Saxo alto');
+  set('lang', 'en');
+  assert.equal(summary.textContent, 'Charlie Parker · Alto sax');
+  set('lang', 'ca');
+  el('f-solo').onchange({ target: { value: 'sample-club' } });
+  assert.equal(summary.textContent, 'Charlie Parker · Piano de club');
+  el('f-articulation').onchange({ target: { value: 'free' } });
+  assert.equal(summary.textContent, 'Lliure · Piano de club');
+  assert.equal(setup({}, 48000, storage).el('solo-summary').textContent, summary.textContent);
+});
+
+test('Consultar el solista manté la reproducció i el menú es tanca en desactivar-lo o sortir d’Escales', async () => {
+  const { el, set, play, tick, P } = setup({ ...melody, mode: 'scale' });
+  const button = el('solo-toggle'), panel = el('solo-panel');
+  const enable = checked => el('solo-enabled').change({ target: { checked } });
+  assert.ok(button.disabled && panel.hidden);
+  enable(true);
+  assert.equal(button.disabled, false);
+  await play(); tick(200);
+  const judge = P.judge;
+  button.onclick();
+  assert.equal(panel.hidden, false);
+  assert.equal(button.getAttribute('aria-expanded'), 'true');
+  button.onclick();
+  assert.equal(panel.hidden, true);
+  assert.equal(button.getAttribute('aria-expanded'), 'false');
+  assert.ok(P.playing && !P.paused);
+  assert.equal(P.judge, judge);
+  button.onclick();
+  enable(false);
+  assert.ok(button.disabled && panel.hidden);
+  assert.equal(button.getAttribute('aria-expanded'), 'false');
+  enable(true);
+  button.onclick();
+  await set('mode', 'perm');
+  assert.ok(panel.hidden && el('solo-wrap').hidden);
+  await set('mode', 'scale');
+  assert.equal(button.disabled, false);
+  assert.equal(panel.hidden, true);
+  assert.equal(button.getAttribute('aria-expanded'), 'false');
+});
+
 test('Cancel·lar la primera càrrega d’un so conserva l’instrument i l’articulació', () => {
   for (const solo of ['guitar', 'sample-sax']) {
     const { el, S, storage } = setup({ ...fixed, mode: 'scale', solo, articulation: 'baker' });
+    el('solo-toggle').onclick();
     el('f-solo').onchange({ target: { value: 'local' } });
     assert.equal(el('dlg-instrument').open, true);
+    assert.equal(el('solo-panel').hidden, true);
+    assert.equal(el('solo-toggle').getAttribute('aria-expanded'), 'false');
     assert.equal(S.solo, 'local');
     el('dlg-instrument').close();
     assert.equal(S.solo, solo);
@@ -2586,7 +2915,7 @@ test('Escales substitueix els controls d’escolta pel selector i l’interrupto
     ...fixed, mode: 'scale', source: 'prog', prog: 'custom', custom: 'C9 F7#5b9 Bmaj7',
     hints: 'never', beats: 2, bpm: 120, skipCountIn: true
   });
-  assert.match(html, /id="listening"[^>]*>\s*<div class="ear"[\s\S]*id="b-mic"[\s\S]*?id="solo-voice"[\s\S]*?>Solista<\/span>/);
+  assert.match(html, /id="listening"[\s\S]*id="ear"[\s\S]*id="b-mic"[\s\S]*id="solo-voice"[\s\S]*?>Solista<\/span>/);
   assert.equal(el('listening').hidden, false);
   assert.equal(el('stage').dataset.mode, 'scale');
   await play();
@@ -3308,6 +3637,7 @@ test('L’avís de silenci digital desapareix en arribar el primer senyal i no e
   let retries = 0;
   const track = { muted: true, stop() {}, async applyConstraints() { retries++; } };
   ctx.navigator.mediaDevices.getUserMedia = async () => ({ getAudioTracks: () => [track], getTracks: () => [track] });
+  openInputs(el);
   await el('w-mic').onclick();
   tick(5100);
   assert.equal(retries, 0);
@@ -3338,12 +3668,14 @@ test('El micròfon queda connectat a una sortida de guany zero i es desconnecta 
   assert.deepEqual(ends, ['entrada', 'analitzador', 'sortida']);
 });
 
-test('Sense diàlegs natius ni els mètodes recents, s’inicien la benvinguda, el faristol i l’acompanyament', async () => {
+test('Sense diàlegs natius ni els mètodes recents, s’inicien la guia, el faristol i l’acompanyament', async () => {
   const { ctx, el, S, play, tick } = setup({ ...melody, v: 8, welcomed: false, style: 'swing', hints: 'always',
     source: 'prog', prog: 'blues' }, 48000, undefined, true);
   const welcome = el('dlg-welcome');
-  assert.ok(welcome.open);
-  welcome.submit({ preventDefault() {}, submitter: { value: 'ok' } });
+  assert.ok(!welcome.open);
+  openInputs(el);
+  welcome.submit({ preventDefault() {}, submitter: { value: '' } });
+  assert.ok(!welcome.open);
   assert.equal(S.welcomed, true);
   el('b-session').onclick();
   assert.ok(el('panel').open);
@@ -3513,6 +3845,7 @@ test('La franja mostra 𝄎 tant si s’ha escrit el signe musical com la drecer
 
 test('El signe % allarga l’acord sense repetir l’atac, la guia ni l’avaluació', async () => {
   const { ctx, el, P, play, tick } = setup({ ...sharedBars, custom: 'Dm7 G7 | % | Cmaj7', anticipation: '1', style: 'simple' });
+  await connectMidi(ctx, el);
   const roots = [], guide = [];
   for (const [fn, pos, output] of [['scheduleChord', 2, roots], ['schedulePermutation', 0, guide]]) {
     const original = ctx.AudioEngine[fn];
@@ -3588,6 +3921,27 @@ test('Rhythm changes enllaça quatre seccions de vuit compassos i modula al comp
   stop();
 });
 
+test('El selector Exercici i la Guia comparteixen les etiquetes del faristol i el mesclador', () => {
+  const { ctx, el, set } = setup({ ...melody, permVoice: false });
+  assert.match(html, /id="perm-voice"[^>]*>\s*<span data-i18n="mix.perm">Guia<\/span>/);
+  el('b-listen').onclick();
+  for (const [lang, exercise, guide] of [['ca', 'Exercici', 'Guia'], ['es', 'Ejercicio', 'Guía'], ['en', 'Exercise', 'Guide']]) {
+    set('lang', lang);
+    assert.equal(ctx.I18N[lang]['p.mode'], exercise);
+    assert.ok(el('quick-mixer').innerHTML.includes('<span>' + guide + '</span>'));
+  }
+  const mixer = el('quick-mixer');
+  mixer.input({ target: { dataset: { k: 'perm' }, value: '0.35', nextElementSibling: {}, setAttribute() {} } });
+  for (const mode of ['arp', 'perm', 'scale', 'arp', 'perm']) {
+    set('mode', mode);
+    assert.equal(el('perm-voice').hidden, mode !== 'perm');
+    assert.equal(mixer.innerHTML.includes('data-k="perm"'), mode === 'perm');
+    assert.equal(mixer.innerHTML.includes('data-k="solo"'), mode === 'scale');
+    assert.equal(Array.from(mixer.innerHTML.matchAll(/data-k="(\w+)"/g)).at(-1)[1], 'master');
+    if (mode === 'perm') assert.match(mixer.innerHTML, /data-k="perm"[^>]+value="0.35"/);
+  }
+});
+
 test('La icona de volum reflecteix els llindars del canal general del mesclador', () => {
   const { el, set } = setup({ ...melody, vol: { master: 0 } });
   const icon = el('b-listen');
@@ -3641,7 +3995,7 @@ test('L’altaveu permet mesclar en directe sense demanar ajuda ni aturar l’ac
   el('b-listen').onclick();
   assert.equal(el('mix-panel').hidden, false);
   assert.equal(el('b-listen')['aria-expanded'], 'true');
-  const channels = ['bass', 'keys', 'drums', 'perm', 'click', 'solo', 'master'];
+  const channels = ['bass', 'keys', 'drums', 'click', 'solo', 'master'];
   assert.deepEqual(Array.from(mix.innerHTML.matchAll(/data-k="(\w+)"/g), m => m[1]), channels);
   for (const [i, k] of channels.entries()) {
     const before = { ...S.vol }, value = i / 10;
@@ -4493,8 +4847,9 @@ test('Els quatre timbres generen frases acotades i deixen aire abans del relleu,
 });
 
 test('Permutacions manté la guia i l’avaluació més enllà de vuit compassos amb un solista desat', async () => {
-  const { P, el, play, tick } = setup({ ...melody, v: 10, solo: 'sax', source: 'prog', prog: 'custom',
+  const { ctx, P, el, play, tick } = setup({ ...melody, v: 10, solo: 'sax', source: 'prog', prog: 'custom',
     custom: 'Cmaj7 | % | % | % | % | % | % | Dm7 G7 | % | Cmaj7', permDegs: [1, 3, 5, 7, 9] });
+  await connectMidi(ctx, el);
   await play(); tick(14700);
   assert.equal(P.turn, null);
   assert.equal(el('stage').dataset.preview, 'true');

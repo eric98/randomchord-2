@@ -8,7 +8,8 @@
   background: var(--paper); color: var(--night); border: 2px solid; border-radius: 5px;
   line-height: 1.15; white-space: nowrap; padding: .2em .35em; min-height: 2em;
 }
-.transport-options .picker-toggle::after, .panel .picker-toggle::after {
+.transport-options .picker-toggle::after, .panel .picker-toggle::after,
+.tuning .picker-toggle::after, #solo-toggle::after, #solo-panel .picker-toggle::after {
   content: ""; flex: none; border: .22em solid transparent; border-bottom: .32em solid; border-top: 0;
 }
 .transport-options .picker-toggle:disabled { opacity: .6; cursor: default }
@@ -18,7 +19,8 @@
   justify-content: space-between; min-height: 42px; padding: .35em .6em; text-align: left;
   white-space: normal; font-size: 15px; font-weight: 600; border-width: 1.5px;
 }
-.panel .picker-toggle::after { border-top: .32em solid; border-bottom: 0 }
+.panel .picker-toggle::after, #solo-panel .picker-toggle::after { border-top: .32em solid; border-bottom: 0 }
+#solo-panel .picker-toggle::after { position: absolute; right: .6em; top: 50%; transform: translateY(-50%) }
 .panel [data-picker=f-prog] { --width: 340px }
 #s-beats-toggle { flex: 1 0 auto }
 #s-group-toggle { flex: 1.4 0 auto }
@@ -37,6 +39,27 @@
   font: 900 24px/1 var(--condensed);
 }
 #picker-list { display: grid; gap: 2px; overflow-y: auto; overscroll-behavior: contain }
+.picker-popup[data-picker=s-instr] {
+  --width: clamp(100px, 28vw, 128px); padding: 0; border-radius: 8px;
+  font: 900 clamp(18px, 2vw, 24px)/1 var(--condensed);
+}
+.picker-popup[data-picker=s-instr]::after, #solo-panel::after, #input-tip::after {
+  content: ""; position: absolute; left: var(--tip, 48%); bottom: -8px;
+  width: 12px; height: 12px; background: var(--paper); border: solid var(--night);
+  border-width: 0 2px 2px 0; transform: translateX(-50%) rotate(45deg);
+}
+[data-picker=s-instr] #picker-list {
+  position: relative; z-index: 1;
+  grid-template-columns: repeat(2, 1fr); gap: 1px; border-radius: 6px; background: var(--night);
+}
+[data-picker=s-instr] #picker-list [role=option] {
+  position: relative; justify-content: center; padding: 4px; min-height: 42px;
+  border-radius: 0; background: var(--paper);
+}
+[data-picker=s-instr] #picker-list [role=option].highlight { color: var(--paper); background: var(--night) }
+[data-picker=s-instr] #picker-list [aria-selected=true]::after {
+  position: absolute; right: 6px; font-size: .62em;
+}
 .picker-popup[data-picker=f-solo] { --width: 350px }
 #picker-list [role=group]::before {
   content: attr(aria-label); display: block; font-size: .82em;

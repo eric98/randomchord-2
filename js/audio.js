@@ -10,6 +10,7 @@
   const SMP = {};
   const sustained = [];
   const uiQueue = [];
+  const touch = window.matchMedia?.('(pointer: coarse)')?.matches;
   const mtof = m => 440 * 2 ** ((m - 69) / 12);
   const A = { previewUntil: 0 };
 
@@ -17,7 +18,8 @@
     // Totes les pulsacions comparteixen la mescla i la bateria de la primera arrencada.
     if (!ctx) {
       const Context = window.AudioContext || window.webkitAudioContext;
-      ctx = new Context({ latencyHint: 'interactive' });
+      // Als mòbils deixem marge al dispositiu per omplir el búfer de sortida.
+      ctx = new Context({ latencyHint: touch ? 'balanced' : 'interactive' });
       buildMixer();
     }
     // El navegador pot deixar resume() pendent si bloqueja la sortida de so.
@@ -41,11 +43,31 @@
   A.now = () => (ctx ? ctx.currentTime : 0);
   A.outLat = () => (ctx ? (ctx.outputLatency || ctx.baseLatency || 0) : 0);
 
+  // Comptadors locals des de l’obertura de la pàgina. No guardem cap mostra
+  // ni cap historial de notes. Només consultem el dispositiu en obrir el detall.
+  const timing = { late: 0, skipped: 0, maxDelay: 0 };
+  A.diagnostics = () => {
+    let gaps;
+    try {
+      gaps = ctx?.playbackStats?.underrunEvents ?? ctx?.playoutStats?.fallbackFramesEvents;
+    } catch { /* Alguns navegadors restringeixen l’accés a les estadístiques. */ }
+    return { ...timing, gaps: Number.isFinite(gaps) ? gaps : null };
+  };
+
   function gainInto(destination, level) {
     const node = ctx.createGain();
     if (level !== undefined) node.gain.value = level;
     node.connect(destination);
     return node;
+  }
+
+  // Les fonts d’una veu s’aturen juntes. Desconnectem només la sortida
+  // d’aquesta veu quan acaba, sense esperar que el navegador la reculli.
+  function releaseOutput(source, output) {
+    source.onended = () => {
+      source.onended = null;
+      output.disconnect();
+    };
   }
 
   function buildMixer() {
@@ -105,7 +127,7 @@
   A.cut = function (at) {
     if (!inputs) return;
     const time = at ?? ctx.currentTime;
-    T.sounds.length = 0;
+    clearSounds(time);
     A.previewUntil = 0;
     backing.gain.cancelScheduledValues(time);
     backing.gain.setTargetAtTime(1, time, 0.02);
@@ -121,7 +143,7 @@
     const now = ctx.currentTime;
     T.sounds = T.sounds.filter(e => {
       if (e.bus !== bus) return true;
-      if (e.t > now) e.voice?.cancel();
+      cancelSound(e, now);
       return false;
     });
     fadeOut([inputs[bus]], now);
@@ -227,7 +249,9 @@
       const s = ctx.createBufferSource();
       s.buffer = buffer;
       if (sample) s.playbackRate.value = sample.rate;
-      s.connect(gainInto(inputs[bus], gain * (sample?.gain ?? 1)));
+      const output = gainInto(inputs[bus], gain * (sample?.gain ?? 1));
+      s.connect(output);
+      releaseOutput(s, output);
       s.start(Math.max(at, ctx.currentTime));
       return { cancel: () => s.stop() };
     });
@@ -239,7 +263,7 @@
   // Un atac pendent es pot anul·lar. Una nota que ja sona només canvia de durada.
   function voice(nodes, gain, end, release, tail, pressure) {
     return {
-      cancel() { for (const o of nodes) o.stop(); },
+      cancel(at = ctx.currentTime) { for (const o of nodes) o.stop(at); },
       resize(until) {
         if (ctx.currentTime >= end) return;
         const next = Math.max(ctx.currentTime + 0.008, until);
@@ -264,6 +288,7 @@
     const o2 = ctx.createOscillator(); o2.type = 'sine'; o2.frequency.value = f;
     const g2 = ctx.createGain(); g2.gain.value = 0.7;
     o1.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g); g.connect(inputs.bass);
+    releaseOutput(o1, g);
     const end = dur === null ? null : t + Math.max(0.12, dur);
     attack(g.gain, t, 0.55 * v, 0.01);
     g.gain.exponentialRampToValueAtTime(0.22 * v, end === null ? t + 0.35 : Math.min(t + 0.35, end - 0.04));
@@ -284,6 +309,7 @@
     attack(g.gain, t, 0.16 * v, 0.006);
     g.gain.exponentialRampToValueAtTime(0.05 * v, Math.min(t + 1.6, end - 0.01)); g.gain.setTargetAtTime(floorGain, end, 0.09);
     car.connect(g); tine.connect(tg); tg.connect(g); g.connect(inputs.keys);
+    releaseOutput(car, g);
     for (const o of [car, mod, tine]) { o.start(t); o.stop(end + 0.6); }
     return voice([car, mod, tine], g.gain, end, 0.09, 0.6);
   }
@@ -294,6 +320,7 @@
       const o = ctx.createOscillator(), g = ctx.createGain();
       o.frequency.value = mtof(m) * ratio;
       o.connect(g); g.connect(inputs.perm);
+      releaseOutput(o, g);
       attack(g.gain, t, peak, 0.004);
       g.gain.exponentialRampToValueAtTime(peak * 0.22, t + length * 0.7);
       g.gain.exponentialRampToValueAtTime(floorGain, t + length);
@@ -450,6 +477,7 @@
     g.gain.setTargetAtTime(v * gain, t, wind ? (legato ? 0.004 : sax ? 0.014 : 0.008) : 0.0015);
     const pressure = wind ? windPressure(port.gain, t, end, !sax) : null;
     g.gain.setTargetAtTime(floorGain, end, release);
+    releaseOutput(nodes[0], wind ? port : g);
     for (const source of nodes) { source.start(t); source.stop(end + 6 * release); }
     return voice(nodes, g.gain, end, release, 6 * release, pressure);
   }
@@ -472,6 +500,7 @@
     const g = gainInto(port, 0), end = t + dur;
     const pressure = wind ? windPressure(port.gain, t, end, wind === 'trumpet') : null;
     source.connect(g);
+    releaseOutput(source, wind ? port : g);
     // Suavitzem l'atac lligat sense retallar el començament de la mostra.
     g.gain.setTargetAtTime(sample.gain * velocity, t, wind && note.wind && legato ? Math.min(0.004, dur * 0.08) : 0.001);
     g.gain.setTargetAtTime(floorGain, end, release);
@@ -513,6 +542,7 @@
     const f = mtof(m), g = ctx.createGain(), lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400;
     const os = [-6, 6].map(dt => { const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = f; o.detune.value = dt; o.connect(lp); return o; });
     lp.connect(g); g.connect(preview || inputs.keys);
+    releaseOutput(os[0], g);
     attack(g.gain, t, 0.06 * v, preview ? 0.065 : 0.35);
     if (!preview) return sustain(os, t);
     const end = t + 0.45, release = 0.04, releaseAt = end - 0.05;
@@ -523,17 +553,39 @@
 
   // El patró es decideix per acord. Només es creen nodes per als atacs imminents.
   const T = { on: false, next: 0, origin: 0, timer: 0, sounds: [] };
-  const LOOKAHEAD = 0.14;
+  function setTempo(bpm) {
+    T.spb = 60 / bpm;
+    // Evitem preparar dos acords d’un temps abans d’haver mostrat el primer.
+    T.ahead = touch ? Math.max(0.14, Math.min(0.2, T.spb - A.outLat() - 0.04)) : 0.14;
+  }
+  function cancelSound(event, at) {
+    if (!event.voice) return;
+    if (event.t > at) event.voice.cancel();
+    // Un acord lligat pot durar molts compassos. Un cop esvaïda l’entrada
+    // del canal, aturem també les fonts que seguirien sonant en silenci.
+    else if (event.voice.resize && event.end > at + 0.3) event.voice.cancel(at + 0.3);
+  }
+  function clearSounds(at) {
+    for (const e of T.sounds) cancelSound(e, at);
+    T.sounds.length = 0;
+  }
   // Si el fil principal s’encalla, Web Audio tocaria tots els atacs vençuts de cop.
   // Recuperem només el baix i el piano si encara poden sostenir la nota. El pols
   // següent continua al seu instant original, sense arrossegar el retard.
-  function launch(event, now) {
+  function launch(event) {
+    const now = ctx.currentTime;
     let start = event.t;
     if (start < now) {
+      const delay = now - start;
+      timing.late++;
+      timing.maxDelay = Math.max(timing.maxDelay, Math.round(delay * 1000));
       start = now + 0.006;
       const harmony = event.bus === 'bass' || event.bus === 'keys';
-      if (now - event.t > 0.04 && (!harmony || event.end - start < 0.12)) return false;
-      if (event.end > event.t && event.end <= start) return false;
+      const expired = event.end > event.t && event.end <= start;
+      if (expired || (delay > 0.04 && (!harmony || event.end - start < 0.12))) {
+        timing.skipped++;
+        return false;
+      }
     }
     event.voice = event.play(start, Math.max(0, event.end - start));
     return !!event.voice;
@@ -541,29 +593,33 @@
   function schedule(bus, t, dur, play) {
     const event = { bus, t, end: t + dur, play };
     if (!T.on) event.voice = play(t, dur);
-    else if (t <= ctx.currentTime + LOOKAHEAD && !launch(event, ctx.currentTime)) return;
+    else if (t <= ctx.currentTime + T.ahead && !launch(event)) return;
     if (T.on || bus === 'perm' || bus === 'solo') T.sounds.push(event);
   }
   function tick() {
     if (!T.on) return;
-    const now = ctx.currentTime;
-    while (T.next < now + LOOKAHEAD) {
+    const horizon = ctx.currentTime + T.ahead;
+    while (T.next < horizon) {
       T.onBeat(T.next, T.spb);
       T.next += T.spb;
     }
+    // Preparar el solista o l’harmonia pot haver consumit el marge del pols.
+    // Cada atac ha de consultar el rellotge actual, no el d’abans d’onBeat.
     T.sounds = T.sounds.filter(e => {
-      if (!e.voice && e.t <= now + LOOKAHEAD && !launch(e, now)) return false;
+      const now = ctx.currentTime;
+      if (!e.voice && e.t <= now + T.ahead && !launch(e)) return false;
       return e.t > now || (e.voice?.resize && e.end > now);
     });
   }
   A.start = function (bpm, onBeat, delay) {
     A.stop();
-    T.spb = 60 / bpm; T.onBeat = onBeat; T.on = true;
+    setTempo(bpm); T.onBeat = onBeat; T.on = true;
     T.origin = T.next = ctx.currentTime + (delay ?? 0.12);
     tick(); T.timer = setInterval(tick, 25);
   };
   A.stop = function () {
-    T.on = false; clearInterval(T.timer); uiQueue.length = 0; T.sounds.length = 0;
+    T.on = false; clearInterval(T.timer); uiQueue.length = 0;
+    clearSounds(A.now());
   };
   A.retime = function (oldBpm, bpm, sequences) {
     if (!ctx || oldBpm === bpm) return;
@@ -586,7 +642,7 @@
     }
     if (!T.on) return;
     for (const event of uiQueue) if (event.t > now) event.t = shift(event.t);
-    T.spb = 60 / bpm;
+    setTempo(bpm);
     T.next = shift(T.next);
     tick();
   };

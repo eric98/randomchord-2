@@ -19,21 +19,22 @@
     active.button.setAttribute('aria-expanded', 'false');
     active.button.removeAttribute('aria-activedescendant');
     popup.hidden = true;
-    if (active.inPanel) document.body.append(popup);
+    if (active.host) document.body.append(popup);
     active = null;
   }
 
-  // A Seqüència obrim el selector al costat on té més espai lliure.
+  // Dins de Seqüència i de Solista aprofitem el costat amb més espai lliure.
   function position() {
     if (!active) return;
-    const { button, mode, inPanel } = active;
+    const { button, mode, host, tuning } = active;
     const rect = button.getBoundingClientRect();
-    const down = mode || (inPanel && innerHeight - rect.bottom >= rect.top);
-    const offset = (down ? rect.bottom : innerHeight - rect.top) + 6;
+    const down = mode || (host && innerHeight - rect.bottom >= rect.top);
+    const offset = (down ? rect.bottom : innerHeight - rect.top) + (tuning ? 12 : 6);
     popup.style.top = down ? offset + 'px' : 'auto';
     popup.style.bottom = down ? 'auto' : offset + 'px';
     popup.style.maxHeight = Math.max(0, innerHeight - offset - 8) + 'px';
     popup.style.setProperty('--anchor', (mode ? rect.left : rect.right - popup.offsetWidth) + 'px');
+    if (tuning) popup.style.setProperty('--tip', (rect.left + rect.width / 2 - popup.getBoundingClientRect().left) + 'px');
   }
 
   function highlight(index) {
@@ -52,11 +53,9 @@
     active = control;
     button.focus({ preventScroll: true });
     button.setAttribute('aria-expanded', 'true');
-    // Un diàleg modal només admet la interacció amb els seus descendents.
-    if (control.inPanel) panel.append(popup);
-    // A Seqüència ja hi ha l’etiqueta al costat del control. El lector de
-    // pantalla també la pot consultar en obrir la llista amb aria-labelledby.
-    title.hidden = control.inPanel;
+    // La llista forma part del panell que l’ha oberta, també quan és modal.
+    if (control.host) control.host.append(popup);
+    title.hidden = !!control.host || control.tuning;
     title.textContent = button.getAttribute('aria-label');
     popup.dataset.picker = select.id;
     list.style.setProperty('--rows', Math.ceil(select.length / 2));
@@ -76,7 +75,8 @@
       item.dataset.index = option.index;
       item.setAttribute('role', 'option');
       item.setAttribute('aria-selected', String(option.selected));
-      item.textContent = option.text;
+      item.textContent = optionText(option, control.tuning);
+      if (control.tuning) item.setAttribute('aria-label', option.text);
       group.append(item);
     }
     popup.hidden = false;
@@ -101,7 +101,7 @@
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     const key = e.key;
     if (key === 'Tab') { close(); return; }
-    if (active || key.startsWith('Arrow') || key === ' ' || (key === 'Escape' && !control.inPanel)) e.stopPropagation();
+    if (active || key.startsWith('Arrow') || key === ' ' || (key === 'Escape' && !control.host)) e.stopPropagation();
     if (key === 'Escape') {
       if (active) { e.preventDefault(); close(); }
       return;
@@ -114,25 +114,34 @@
     }
     if (!active) open(control);
     const count = control.select.length;
-    const rows = getComputedStyle(list).gridAutoFlow === 'column' ? Math.ceil(count / 2) : 1;
-    const index = { ArrowDown: cursor + 1, ArrowUp: cursor - 1, ArrowLeft: cursor - rows,
-      ArrowRight: cursor + rows, Home: 0, End: count - 1 };
+    const across = getComputedStyle(list).gridAutoFlow === 'column' ? Math.ceil(count / 2) : 1;
+    const vertical = control.tuning ? 2 : 1;
+    const index = { ArrowDown: cursor + vertical, ArrowUp: cursor - vertical, ArrowLeft: cursor - across,
+      ArrowRight: cursor + across, Home: 0, End: count - 1 };
+    if (control.tuning) {
+      if (index[key] < 0 || index[key] >= count) return;
+      if ((key === 'ArrowLeft' || key === 'ArrowRight') && Math.floor(index[key] / 2) !== Math.floor(cursor / 2)) return;
+    }
     highlight(index[key]);
   }
 
-  for (const id of ['quick-mode', 'g-mode', 's-beats', 's-group', 's-style', 'f-articulation', 'f-solo', 'f-prog', 'f-keymode']) {
+  function optionText(option, tuning) {
+    return tuning ? option.value.replace('b', '♭') : option.text;
+  }
+
+  for (const id of ['quick-mode', 'g-mode', 's-instr', 's-beats', 's-group', 's-style', 'f-articulation', 'f-solo', 'f-prog', 'f-keymode']) {
     const select = document.getElementById(id);
     const mode = id === 'quick-mode' || id === 'g-mode';
     const native = mode ? select.closest('label') : select;
     const button = document.createElement('button');
-    const control = { select, button, mode, inPanel: panel.contains(select) };
+    const control = { select, button, mode, tuning: id === 's-instr', host: select.closest('#panel, #solo-panel') };
     button.type = 'button';
     button.id = id + '-toggle';
     button.className = mode ? 'picker-toggle drop' : 'picker-toggle';
     button.setAttribute('role', 'combobox');
     button.setAttribute('aria-expanded', 'false');
     button.setAttribute('aria-controls', list.id);
-    if (control.inPanel) panel.querySelector('label[for="' + id + '"]').htmlFor = button.id;
+    if (control.host) control.host.querySelector('label[for="' + id + '"]').htmlFor = button.id;
     if (id === 'f-solo' || id === 'f-articulation') button.setAttribute('aria-describedby', 'solo-help');
     button.onclick = () => active === control ? close() : open(control);
     button.onkeydown = e => onKey(e, control);
@@ -143,18 +152,19 @@
     function sync() {
       if (active === control) close();
       const label = select.getAttribute('aria-label');
-      if (!control.inPanel) button.title = label;
+      const option = select.options[select.selectedIndex];
+      if (!control.host) button.title = control.tuning && option ? label + ' · ' + option.text : label;
       button.setAttribute('aria-label', label);
       button.disabled = select.disabled;
-      button.textContent = select.options[select.selectedIndex]?.text || '';
+      button.textContent = option ? optionText(option, control.tuning) : '';
     }
     sync();
     select.addEventListener('change', sync);
     new MutationObserver(sync).observe(select, { childList: true, attributeFilter: ['aria-label', 'disabled'] });
   }
 
-  panel.addEventListener('close', () => { if (active?.inPanel) close(); });
-  document.getElementById('sequence-fields').addEventListener('scroll', () => { if (active?.inPanel) close(); });
+  panel.addEventListener('close', () => { if (active?.host === panel) close(); });
+  document.getElementById('sequence-fields').addEventListener('scroll', () => { if (active?.host === panel) close(); });
   popup.onmousedown = e => e.preventDefault();
   list.onclick = e => {
     const option = e.target.closest('[role=option]');

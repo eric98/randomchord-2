@@ -7,7 +7,7 @@
   const P = {
     on: false, level: 0, floor: defaultFloor, sens: 0.5, holdMs: 70, minF: 55, maxF: 1500, aec: false,
     onOnset: null, onPitch: null, midiOn: false, midiNames: [], error: null,
-    noSignal: false, fallback: false, belowGate: false
+    noSignal: false, muted: false, fallback: false, belowGate: false
   };
   let stream = null, src = null, an = null, silent = null, buf, raw, stride, timer = 0, sr = 48000;
   let checkInput = null;
@@ -24,6 +24,12 @@
       stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
       const track = stream.getAudioTracks()[0];
       track.onended = () => { P.stop(); P.onEnded?.(); };
+      P.muted = !!track.muted;
+      track.onmute = track.onunmute = () => {
+        P.muted = !!track.muted;
+        stable = cand = null;
+        P.onSignalChange?.();
+      };
       src = ctx.createMediaStreamSource(stream);
       // Reduïm només les dades que analitza YIN. A 48 kHz, per exemple,
       // 1.024 mostres a 24 kHz cobreixen el mateix temps que 2.048 a 48 kHz.
@@ -48,10 +54,10 @@
   };
   P.stop = function () {
     P.on = false; clearInterval(timer);
-    if (stream) stream.getTracks().forEach(t => { t.onended = null; t.stop(); });
+    if (stream) stream.getTracks().forEach(t => { t.onended = t.onmute = t.onunmute = null; t.stop(); });
     src?.disconnect(); an?.disconnect(); silent?.disconnect();
     stream = src = an = silent = checkInput = null; stable = cand = null; quietSince = 0; P.level = 0;
-    P.noSignal = P.fallback = P.belowGate = false;
+    P.noSignal = P.muted = P.fallback = P.belowGate = false;
     calib = null;
     if (P.onPitch) P.onPitch(null);
   };
@@ -177,15 +183,18 @@
     if (!navigator.requestMIDIAccess) { P.midiError = 'unsupported'; return false; }
     try {
       const acc = await navigator.requestMIDIAccess();
+      P.midiOn = true;
+      P.midiError = null;
       const bind = () => {
         P.midiNames = [];
         for (const inp of acc.inputs.values()) {
-          P.midiNames.push(inp.name);
+          if (inp.state === 'disconnected') { inp.onmidimessage = null; continue; }
+          P.midiNames.push(inp.name || 'MIDI');
           inp.onmidimessage = e => { const [st, n, v] = e.data; if ((st & 0xf0) === 0x90 && v > 0 && P.onOnset) P.onOnset(n, 'midi', 0); };
         }
         if (P.onMidi) P.onMidi(P.midiNames);
       };
-      bind(); acc.onstatechange = bind; P.midiOn = true; return true;
+      bind(); acc.onstatechange = bind; return true;
     } catch (e) { P.midiError = 'denied'; return false; }
   };
 

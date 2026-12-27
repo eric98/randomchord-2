@@ -8,7 +8,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 // El rellotge d’àudio avança encara que un bloqueig impedeixi executar el temporitzador.
-async function setup() {
+async function setup({ touch = false } = {}) {
   const attacks = [];
   let tick;
   const param = () => ({
@@ -16,10 +16,14 @@ async function setup() {
     setTargetAtTime(...args) { this.targets.push(args); }
   });
   class AudioContext {
+    constructor(options) { this.options = options; }
     sampleRate = 48000;
     state = 'running';
     currentTime = 0;
-    createGain() { return { gain: param(), destinations: [], connect(dest) { this.destinations.push(dest); } }; }
+    createGain() {
+      return { gain: param(), destinations: [],
+        connect(dest) { this.destinations.push(dest); }, disconnect() { this.destinations.length = 0; } };
+    }
     createConvolver() { return this.createGain(); }
     createWaveShaper() { return this.createGain(); }
     createDynamicsCompressor() {
@@ -28,12 +32,12 @@ async function setup() {
     createBiquadFilter() { return { ...this.createGain(), frequency: param(), Q: param() }; }
     createBuffer(_channels, frames) { return { getChannelData: () => new Float32Array(frames) }; }
     createBufferSource() {
-      const pitch = [];
+      const pitch = [], clock = this;
       return {
         ...this.createGain(), playbackRate: param(), pitch,
         detune: { setValueAtTime(...args) { pitch.push(args); }, setTargetAtTime(...args) { pitch.push(args); } },
         start(t) { this.t = t; attacks.push(this); },
-        stop(end) { this.end = end; }
+        stop(end = clock.currentTime) { this.end = end; }
       };
     }
     createOscillator() { return { ...this.createBufferSource(), frequency: param() }; }
@@ -43,7 +47,8 @@ async function setup() {
     startRendering() { return {}; }
   }
   const ctx = {
-    AudioContext, OfflineAudioContext, clearInterval() {},
+    AudioContext, OfflineAudioContext, clearInterval() {}, setTimeout(fn) { fn(); },
+    matchMedia: query => ({ matches: touch && query === '(pointer: coarse)' }),
     setInterval(fn) { tick = fn; }
   };
   ctx.window = ctx;
@@ -176,4 +181,93 @@ test('El baix i el piano recuperen la durada restant sense endarrerir el següen
   assert.ok(Math.abs(piano.end - (0.15 + 4 * 0.5 * 0.6 + 0.6)) < 1e-8);
   wake(0.55);
   assert.equal(attacks.at(-1).t, 0.65);
+});
+
+test('Un bloqueig durant la preparació d’un compàs no fa coincidir els atacs pendents', async () => {
+  const { audio, attacks, wake } = await setup();
+  audio.start(120, t => {
+    if (t === 0.1) {
+      audio.click(0.55);
+      audio.click(0.59);
+      audio.click(0.8);
+    } else {
+      // El rellotge d’àudio segueix avançant mentre es prepara el segon temps.
+      audio.ctx().currentTime = 0.68;
+    }
+  }, 0.1);
+  wake(0.48);
+  assert.deepEqual(attacks.map(a => a.t), [0.8]);
+  assert.deepEqual({ ...audio.diagnostics() }, { late: 2, skipped: 2, maxDelay: 130, gaps: null });
+  audio.stop();
+  assert.equal(audio.diagnostics().skipped, 2);
+});
+
+test('En una pantalla tàctil el motor prepara el pols abans d’una pausa de 180 ms', async () => {
+  const { audio, attacks, wake } = await setup({ touch: true });
+  assert.equal(audio.ctx().options.latencyHint, 'balanced');
+  audio.start(120, t => audio.click(t), 0.15);
+  assert.deepEqual(attacks.map(a => a.t), [0.15]);
+  wake(0.18);
+  wake(0.48);
+  assert.deepEqual(attacks.map(a => a.t), [0.15, 0.65]);
+  wake(0.66);
+  assert.deepEqual(attacks.map(a => a.t), [0.15, 0.65]);
+  assert.equal(audio.diagnostics().late, 0);
+  assert.equal((await setup()).audio.ctx().options.latencyHint, 'interactive');
+});
+
+test('El diagnòstic diferencia els retards del programa dels talls que mesura el navegador', async () => {
+  const { audio } = await setup();
+  const clock = audio.ctx();
+  assert.equal(audio.diagnostics().gaps, null);
+  clock.playoutStats = { fallbackFramesEvents: 2 };
+  assert.equal(audio.diagnostics().gaps, 2);
+  clock.playbackStats = { underrunEvents: 0 };
+  assert.deepEqual({ ...audio.diagnostics() }, { late: 0, skipped: 0, maxDelay: 0, gaps: 0 });
+  Object.defineProperty(clock, 'playbackStats', { get() { throw new Error('Accés restringit'); } });
+  assert.equal(audio.diagnostics().gaps, null);
+});
+
+test('Mitja hora a 200 bpm amb pauses del navegador conserva el pols i allibera les veus', async () => {
+  const { audio, attacks, wake } = await setup({ touch: true });
+  let beats = 0;
+  audio.start(200, (t, spb) => {
+    audio.click(t);
+    audio.scheduleDrums('simple', t, spb, 0);
+    beats++;
+  }, 0.15);
+  for (let ms = 0; ms < 1800000; ms += 25) {
+    // Cada minut saltem sis execucions del temporitzador just abans d’un temps.
+    const phase = ms % 60000;
+    if (phase > 12000 && phase < 12175) continue;
+    wake(ms / 1000);
+    // Simulem el final de totes dues mostres al cap de mig segon.
+    while (attacks.length && attacks[0].t + 0.5 <= ms / 1000) {
+      const [click, kick] = attacks.splice(0, 2);
+      const output = click.destinations[0], channel = output.destinations[0];
+      click.onended();
+      assert.equal(output.destinations.length, 0);
+      assert.equal(channel.destinations.length, 1);
+      assert.equal(kick.destinations[0].destinations.length, 1);
+      kick.onended();
+    }
+  }
+  assert.equal(beats, 6001); // El primer temps de la mitja hora següent ja està preparat.
+  assert.equal(audio.diagnostics().late, 0);
+  audio.stop();
+});
+
+test('Aturar una lligadura llarga allibera també les fonts de baix i piano i els atacs futurs', async () => {
+  const { audio, attacks } = await setup();
+  const chord = { q: 'maj7', tones: [0, 4, 7, 11].map((semis, i) => ({ semis, deg: 2 * i + 1 })), tens: [] };
+  audio.start(120, (t, spb) => {
+    audio.scheduleChord({ style: 'simple' }, chord, 0, 5, 32, t, spb, [4], true);
+    audio.click(t + 0.08);
+  }, 0.04);
+  assert.ok(attacks.some(a => a.end > 16));
+  audio.ctx().currentTime = 0.1;
+  audio.stop();
+  audio.cut();
+  assert.ok(attacks.filter(a => a.frequency).every(a => a.end <= 0.4));
+  assert.equal(attacks.at(-1).end, 0.1);
 });

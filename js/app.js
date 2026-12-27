@@ -58,10 +58,10 @@
     click: 'always', countIn: true,
     thr: 1, soft: false, newPer: 8, outFail: false, recordAll: true,
     ramp: false, rampN: 8, rampS: 4,
-    sens: 0.5, hold: 70, aec: false, floor: 0.004, dev: '', welcomed: false
+    sens: 0.5, hold: 70, aec: false, floor: 0.004, dev: '', welcomed: false, headphonesShown: false
   };
   const SETTINGS = {
-    instr: ['instr', 'clef', 'notation', 'lang'],
+    instr: ['clef', 'notation', 'lang'],
     mic: ['dev', 'sens', 'hold', 'aec', 'floor'],
     practice: ['anticipation'],
     srs: ['thr', 'soft', 'newPer', 'outFail', 'recordAll'],
@@ -226,6 +226,8 @@
   }
 
   const INSTR = { C: 0, Bb: 2, Eb: 9, F: 7 };
+  const instrumentKey = key => key.replace('b', '♭');
+  if (!Object.prototype.hasOwnProperty.call(INSTR, S.instr)) S.instr = DEF.instr;
   const tr = () => INSTR[S.instr] ?? 0;
   // La cua, l’àudio, l’avaluació i les caixes treballen sempre en to real.
   const writtenPc = pc => mod(pc + tr(), 12);
@@ -403,11 +405,15 @@
     setMeter(ch, S.beats);
   }
 
+  // El permís MIDI per si sol no implica que hi hagi cap teclat connectat.
+  const midiReady = () => Pi.midiOn && Pi.midiNames.length > 0;
+  const inputReady = () => (Pi.on && !Pi.noSignal && !Pi.muted) || midiReady();
   function newJudge(ch, solo = false) {
     const targets = chordTargets(ch);
     const hintVisible = S.hints === 'always';
     const hintAt = hintVisible || ch.previewHint ? 0 : null;
-    return { ch, solo, mode: S.mode, source: S.source, targets, hit: new Set(), order: 0, outs: 0, lastNote: null, hintVisible, hintAt, doneAt: null, done: false, skipped: false, tStart: A.now(), events: null, final: false };
+    return { ch, solo, mode: S.mode, source: S.source, targets, hit: new Set(), order: 0, outs: 0, lastNote: null,
+      listening: inputReady(), hintVisible, hintAt, doneAt: null, done: false, skipped: false, tStart: A.now(), events: null, final: false };
   }
   function resetTargets() {
     const { ch, tStart, solo } = P.judge;
@@ -474,7 +480,7 @@
   const activeStep = (events, time) => events.findIndex(e => e.start <= time && time < e.end);
   function onNote(concMidi, src, age) {
     if (S.mode === 'scale') return;
-    if (src === 'mic' && A.now() < A.previewUntil) return;
+    if (src === 'mic' && (Pi.muted || A.now() < A.previewUntil)) return;
     const pc = mod(concMidi, 12);
     // El rellotge de Web Audio s’avança al so que arriba a l’intèrpret.
     A.pump();
@@ -486,6 +492,8 @@
     const live = P.playing && !P.paused && J && !J.solo && J.mode !== 'scale' && !J.skipped && !J.final &&
       (!timed() || tOn >= J.tStart);
     if (live) {
+      // Si l'entrada arriba a mig acord, només compta si el músic ja hi ha tocat.
+      J.listening = true;
       const prev = J.lastNote;
       if (cls === 'ct' && prev && prev.cls === 'out' && (mod(pc - prev.pc, 12) === 1 || mod(prev.pc - pc, 12) === 1)) J.outs--;
       J.lastNote = { cls, pc };
@@ -515,6 +523,13 @@
     if (!J || J.final) return;
     J.final = true;
     if (J.skipped || J.mode === 'scale' || !P.sess) return;
+    if (!J.listening) {
+      // La fitxa continua pendent, sense comptar un intent ni duplicar el repàs.
+      const { fromQueue, pc, q } = J.ch;
+      if (fromQueue && J.source === 'srs' && S.source === 'srs' && J.mode === S.mode &&
+          S.roots.includes(pc) && quals().includes(q)) P.queue.push({ pc, q });
+      return;
+    }
     const ch = J.ch, n = J.targets.length, score = n ? J.hit.size / n : 0;
     const pass = score >= S.thr - 1e-9 && !(S.outFail && J.outs > 0);
     const assisted = pass && J.hintAt !== null && (J.doneAt === null || J.hintAt <= J.doneAt);
@@ -683,6 +698,9 @@
     // Durant el compàs d’entrada ja es pot canviar l’ajuda del primer acord.
     if (P.judge.ch !== ch || b || P.judge.solo !== solo) P.judge = newJudge(ch, solo);
     else if (S.mode === 'perm') P.judge.targets = permutation(ch);
+    // L'entrada pot canviar durant el compàs inicial. L'acord anterior conserva
+    // el seu propi estat durant els mil·lisegons de confirmació del detector.
+    P.judge.listening = P.judge.done || inputReady();
     P.judge.tStart = t0;
     P.judge.events = cue?.events ?? null;
     P.beat = b; P.spb = spb;
@@ -891,6 +909,58 @@
   Pi.onPitch = p => { P.pitch = p; };
   // Aquest estat només pertany a la pestanya oberta. Recarregar no activa el micròfon.
   let openingMic = false, micWanted = false, micBeforeScale = false, calibrating = false;
+  const inputTip = $('#input-tip');
+  let tipTimer, waitingForInput = false;
+  function positionInputTip() {
+    if (inputTip.hidden) return;
+    const mic = $('#mic-icon').getBoundingClientRect();
+    const x = (mic.left + mic.right) / 2;
+    inputTip.style.setProperty('--anchor', x - $('#stage').getBoundingClientRect().left + 'px');
+    inputTip.style.setProperty('--tip', x - inputTip.getBoundingClientRect().left - 2 + 'px');
+  }
+  function hideInputTip() {
+    clearTimeout(tipTimer);
+    inputTip.hidden = true;
+  }
+  function showInputTip(kind) {
+    clearTimeout(tipTimer);
+    const headphones = kind === 'headphones';
+    $('#tip-actions').hidden = headphones;
+    $('#tip-headphones').hidden = !headphones;
+    $('#tip-alternative').hidden = typeof navigator.requestMIDIAccess !== 'function';
+    $('#tip-purpose').textContent = t(kind === 'easy' ? 'tip.easy' : 'tip.purpose');
+    inputTip.dataset.kind = kind;
+    inputTip.hidden = false;
+    if (headphones) tipTimer = setTimeout(hideInputTip, 5500);
+    positionInputTip();
+  }
+  function syncInputTip() {
+    const practice = document.body.dataset.view === 'practicar' && S.mode !== 'scale';
+    const playing = P.playing && !P.paused;
+    const idle = !Pi.on && !midiReady() && !openingMic;
+    const waiting = practice && idle && playing && !timed();
+    const showWaiting = waiting && !waitingForInput;
+    waitingForInput = waiting;
+    if (!practice || (playing && timed())) return hideInputTip();
+    if (showWaiting) return showInputTip('easy');
+    if (idle && !playing && !S.welcomed) {
+      // Respectem també els navegadors que ja havien vist la benvinguda antiga.
+      S.welcomed = true;
+      saveS();
+      return showInputTip('intro');
+    }
+    if (inputTip.hidden) return;
+    const visible = { intro: idle, easy: waiting, headphones: Pi.on };
+    if (visible[inputTip.dataset.kind]) positionInputTip();
+    else hideInputTip();
+  }
+  function inputChanged() {
+    // Un tall no penalitza l'intent incomplet. L'acord anterior conserva
+    // el resultat encara que el detector estigui confirmant l'última nota.
+    if (!inputReady() && P.judge && !P.judge.done) P.judge.listening = false;
+    if (!midiReady()) P.midiPc = null;
+    renderMic();
+  }
   function micError(key) {
     const message = t(key);
     if ($('#dlg-welcome').open) {
@@ -898,11 +968,11 @@
     } else toast(message, 5000);
   }
   Pi.onSignalChange = () => {
-    renderMic();
+    inputChanged();
     if (Pi.noSignal) micError('mic.noSignal');
     else if ($('#w-error').textContent === t('mic.noSignal')) $('#w-error').hidden = true;
   };
-  Pi.onEnded = () => { renderMic(); micError('mic.failed'); };
+  Pi.onEnded = () => { inputChanged(); micError('mic.failed'); };
   async function micToggle() {
     if (openingMic || S.mode === 'scale') return;
     await setMic(!Pi.on);
@@ -910,10 +980,10 @@
   async function setMic(enabled) {
     micWanted = enabled;
     $('#w-error').hidden = true;
-    if (!enabled) { Pi.stop(); renderMic(); return; }
+    if (!enabled) { Pi.stop(); inputChanged(); return; }
     if (Pi.on || openingMic) return;
     openingMic = true;
-    renderMic();
+    inputChanged();
     $('#b-mic').classList.add('wait');
     try {
       const ctx = await A.ensure();
@@ -925,11 +995,21 @@
       // El diàleg de permisos pot haver suspès el context d’àudio.
       if (ok && ctx.state !== 'running') await A.ensure();
       if (!ok) micError(Pi.error === 'denied' ? 'mic.denied' : Pi.error === 'unsupported' ? 'mic.unsupported' : 'mic.failed');
+      else if (Pi.on && !S.headphonesShown) {
+        S.headphonesShown = true;
+        saveS();
+        // El panell d'instrument ja conté l'avís al costat del botó.
+        if (!$('#dlg-welcome').open) {
+          const followingBeat = P.playing && !P.paused && timed();
+          if (document.body.dataset.view === 'practicar' && !followingBeat) showInputTip('headphones');
+          else toast(t('tip.headphones'), 5500);
+        }
+      }
     } catch { Pi.stop(); if (micWanted) micError('audio.failed'); }
     finally {
       openingMic = false;
       $('#b-mic').classList.remove('wait');
-      renderMic(); fillDevices();
+      inputChanged(); fillDevices();
     }
   }
   async function fillDevices() {
@@ -1248,6 +1328,7 @@
     $('#b-stop').disabled = !P.playing && !P.starting;
     renderTempo();
     document.body.classList.toggle('playing', playing);
+    syncInputTip();
   }
   function renderMic() {
     const b = $('#b-mic');
@@ -1290,6 +1371,7 @@
     const ms = $('#micstat');
     if (ms) ms.innerHTML = `<span class="dot ${Pi.on ? 'on' : ''}"></span>${esc(Pi.on ? t('mic.statOn') : t('mic.statOff'))}` + (Pi.midiOn ? ` · MIDI: ${esc(midi)}` : '');
     renderMicReading();
+    syncInputTip();
   }
   function showCount(k) { const el = $('#count'); el.textContent = k; el.classList.add('show'); }
   function hideCount() { $('#count').classList.remove('show'); }
@@ -1338,13 +1420,25 @@
     nd.style.left = (50 + (cents ?? 0)) + '%';
     nd.className = p ? (Math.abs(cents) <= 15 ? 'in' : 'off') : 'idle';
   }
+  const diagnostics = $('#audio-diagnostics');
+  let nextDiagnostics = 0;
+  function renderDiagnostics() {
+    if (!diagnostics.open || $('#prefs-mic').hidden) return;
+    const data = A.diagnostics();
+    $('#audio-late').textContent = t('s.late', data);
+    $('#audio-delay').textContent = t('s.delay', data);
+    $('#audio-gaps').textContent = t('s.gaps', { gaps: data.gaps ?? t('s.noStats') });
+    nextDiagnostics = performance.now() + 1000;
+  }
+  diagnostics.ontoggle = renderDiagnostics;
   function frame() {
     A.pump();
     if (document.body.dataset.view === 'practicar') {
       if (P.playing && !P.paused && P.judge?.mode === 'perm') renderCursor();
       if (Pi.on) renderTuner();
-    } else if (Pi.on && document.body.dataset.view === 'ajustes' && performance.now() >= nextReading) {
-      renderMicReading();
+    } else if (document.body.dataset.view === 'ajustes') {
+      if (Pi.on && performance.now() >= nextReading) renderMicReading();
+      if (diagnostics.open && performance.now() >= nextDiagnostics) renderDiagnostics();
     }
     requestAnimationFrame(frame);
   }
@@ -1362,6 +1456,7 @@
     if (k === 'click' || k === 'countIn') return;
     if (k === 'mode' && !MODES.includes(v)) return;
     if (k === 'source' && !SOURCES.includes(v)) return;
+    if (k === 'instr' && !Object.prototype.hasOwnProperty.call(INSTR, v)) return;
     if (k === 'progKey' || (k === 'keyMode' && !KEY_MODES.includes(v))) return;
     if (k === 'progKeys' || k === 'roots') {
       if (!validKeys(v, true)) return;
@@ -1523,6 +1618,11 @@
     const menu = $('#f-solo');
     menu.innerHTML = grouped([...A.synthVoices, ...Samples.voices], id => id) + option('local');
     menu.value = S.soloVoice;
+    // El nom complet del banc continua disponible al selector d’instrument.
+    const voice = S.soloVoice === 'local' ? t('solo.localSound') : t('solo.' + S.soloVoice).split(' · ')[0];
+    const summary = t('solo.' + S.articulation) + ' · ' + voice;
+    $('#solo-summary').textContent = summary;
+    soloToggle.title = summary;
     const local = S.solo === 'local', sound = Samples.current();
     $('#solo-edit').hidden = $('#solo-local').hidden = !local;
     if (!local) return;
@@ -1547,9 +1647,10 @@
   }
   function renderControls() {
     const hideSolo = !canSolo();
-    if ($('#solo-wrap').hidden !== hideSolo && !$('#mix-panel').hidden) renderMixer();
+    if (!$('#mix-panel').hidden) renderMixer();
     $('#solo-wrap').hidden = hideSolo;
-    $('#f-articulation').disabled = $('#f-solo').disabled = hideSolo || S.solo === 'off';
+    soloToggle.disabled = $('#f-articulation').disabled = $('#f-solo').disabled = hideSolo || S.solo === 'off';
+    if (soloToggle.disabled) toggleSoloPanel(false);
     renderSolo();
     $('#solo-help').textContent = t(S.solo === 'off' ? 'solo.idle' : cadenceTurns() ? 'solo.thirds' : 'solo.help');
     $('#solo-voice').hidden = hideSolo;
@@ -1559,6 +1660,12 @@
     $('#mode-name').textContent = t('mode.' + S.mode);
     $('#quick-mode').innerHTML = MODES.map(m => `<option value="${m}">${esc(t('mode.' + m))}</option>`).join('');
     $('#quick-mode').value = S.mode;
+    const tuning = $('#s-instr');
+    tuning.innerHTML = Object.keys(INSTR).map(key => {
+      const pitch = t(key === 'C' ? 'instr.concert' : 'instr.transposed');
+      return `<option value="${key}">${instrumentKey(key)} · ${esc(pitch)}</option>`;
+    }).join('');
+    tuning.value = S.instr;
     $('#f-degs').innerHTML = DEGREES.map(d => `<button type="button" data-d="${d}" aria-pressed="${S.permDegs.includes(d)}">${d}</button>`).join('');
     seg($('#f-source'), SOURCES.map(s => [s, t('src.' + s), null, S.mode === 'scale' && s === 'srs']), S.source, v => set('source', v));
     const progression = S.source === 'prog';
@@ -1600,7 +1707,7 @@
   }
   // Restableix només les preferències del panell, sense modificar les caixes ni l’historial.
   async function restoreSettings(section) {
-    const keys = section === 'all' ? [...Object.values(SETTINGS).flat(), 'style', 'vol'] : SETTINGS[section];
+    const keys = section === 'all' ? [...Object.values(SETTINGS).flat(), 'instr', 'style', 'vol'] : SETTINGS[section];
     const changed = key => keys.includes(key) && S[key] !== DEF[key];
     const restartMic = Pi.on && (changed('dev') || changed('aec'));
     const refreshQueue = changed('newPer');
@@ -1635,7 +1742,8 @@
     mixButton.setAttribute('aria-label', label);
   }
   function renderMixer() {
-    $('#quick-mixer').innerHTML = channels.filter(k => k !== 'solo' || canSolo()).map(k => {
+    const visible = channels.filter(k => (k !== 'perm' || S.mode === 'perm') && (k !== 'solo' || canSolo()));
+    $('#quick-mixer').innerHTML = visible.map(k => {
       const id = 'quick-mx-' + k, value = S.vol[k];
       return `<label for="${id}"><span>${esc(t('mix.' + k))}</span>
         <input type="range" id="${id}" data-k="${k}" min="0" max="1" step="0.05" value="${value}" aria-valuetext="${percent(value)}">
@@ -1711,9 +1819,6 @@
       button.title = label;
       button.setAttribute('aria-label', label);
     }
-    $('#s-instr').innerHTML = Object.keys(INSTR).map(k => `<option value="${k}">${esc(t('instr.' + k))}</option>`).join('');
-    $('#s-instr').value = S.instr;
-    $('#tuning-label').textContent = t('instr.' + S.instr);
     seg($('#s-clef'), [['treble', t('clef.treble')], ['bass', t('clef.bass')]], S.clef, v => set('clef', v));
     seg($('#s-notation'), [['jazz', 'C-7 · CΔ7 · Cø7'], ['letters', 'Cm7 · Cmaj7 · Cm7♭5']], S.notation, v => set('notation', v));
     seg($('#s-lang'), [['ca', 'Català'], ['es', 'Español'], ['en', 'English']], S.lang, v => set('lang', v));
@@ -1858,7 +1963,7 @@
     };
   }
 
-  // En navegadors sense <dialog> natiu mantenim la benvinguda, els formularis i la seqüència.
+  // En navegadors sense <dialog> natiu mantenim la guia, els formularis i la seqüència.
   for (const dialog of $$('dialog')) {
     if (typeof dialog.showModal === 'function') continue;
     let previousFocus;
@@ -1919,17 +2024,20 @@
       : ['configuracio', 'ajustos', 'ajustes'].includes(v) ? 'ajustes' : 'practicar';
     toggleMenu(false);
     toggleMixer(false);
+    toggleSoloPanel(false);
     if (name !== 'practicar' && panel.open) panel.close();
     if (name !== 'practicar' && instrumentDialog.open) instrumentDialog.close();
     for (const s of $$('.view')) s.hidden = s.id !== 'v-' + name;
     for (const a of $$('.tabs a')) a.setAttribute('aria-current', a.dataset.v === name ? 'page' : 'false');
     document.body.dataset.view = name;
+    syncInputTip();
     if (name === 'progreso') renderProgress();
     if (name === 'ajustes') { renderSettings(); fillDevices(); }
   }
 
   // ---------------- Esdeveniments ----------------
   $('#b-about').onclick = () => {
+    hideInputTip();
     // Si les mostres encara es carreguen, evita que la base arrenqui darrere la guia.
     if (P.starting) { P.starting = null; renderTransport(); }
     pause();
@@ -1984,6 +2092,12 @@
   };
   const menu = $('#nav-toggle'), tempo = $('#b-tempo');
   const mixPanel = $('#mix-panel');
+  const soloToggle = $('#solo-toggle'), soloPanel = $('#solo-panel');
+  function toggleSoloPanel(open) {
+    soloPanel.hidden = !open;
+    soloToggle.setAttribute('aria-expanded', String(open));
+  }
+  soloToggle.onclick = () => toggleSoloPanel(!soloToggle.disabled && soloPanel.hidden);
   function toggleMixer(open) {
     mixPanel.hidden = !open;
     mixButton.setAttribute('aria-expanded', String(open));
@@ -2007,9 +2121,11 @@
   $('#site-menu').onclick = () => toggleMenu(false);
   for (const event of ['pointerdown', 'focusin']) {
     document.addEventListener(event, e => {
+      if (event === 'pointerdown' && !inputTip.hidden && !e.target.closest('#input-tip')) hideInputTip();
       if (!e.target.closest('.top')) toggleMenu(false);
       if (!e.target.closest('.tempo')) toggleTempo(false);
       if (!mixPanel.hidden && !e.target.closest('.mix-toggle, #mix-panel')) toggleMixer(false);
+      if (!soloPanel.hidden && !e.target.closest('#solo-wrap')) toggleSoloPanel(false);
     });
   }
   $('#b-play').onclick = togglePlay;
@@ -2022,7 +2138,17 @@
   $('#b-reset-mix').onclick = resetMix;
   $('#b-mic').onclick = micToggle;
   $('#w-mic').onclick = micToggle;
+  function dismissTip() {
+    const hadFocus = document.activeElement?.closest?.('#input-tip');
+    hideInputTip();
+    if (hadFocus) $('#b-mic').focus();
+  }
+  $('#tip-close').onclick = dismissTip;
+  $('#tip-mic').onclick = () => { dismissTip(); return micToggle(); };
+  window.addEventListener('resize', positionInputTip);
+  document.fonts?.ready.then(positionInputTip);
   $('#b-reveal').onclick = toggleHint;
+  $('#s-instr').onchange = e => set('instr', e.target.value);
   $('#s-beats').onchange = e => {
     set('beats', +e.target.value);
     if (S.source === 'prog' && S.prog === 'custom' && Th.parseProgression(S.custom, S.beats).overflow) {
@@ -2060,15 +2186,20 @@
   $('#f-custom').onchange = applyCustom;
   const instrumentDialog = $('#dlg-instrument');
   let previousSolo = null;
+  function openInstrumentDialog() {
+    toggleSoloPanel(false);
+    soloToggle.focus();
+    instrumentDialog.showModal();
+  }
   $('#f-articulation').onchange = e => set('articulation', e.target.value);
   $('#f-solo').onchange = e => {
     if (!canSolo() || S.solo === 'off') return;
     const voice = e.target.value;
     if (voice === 'local') previousSolo = S.solo;
     set('solo', voice);
-    if (voice === 'local') instrumentDialog.showModal();
+    if (voice === 'local') openInstrumentDialog();
   };
-  $('#solo-edit').onclick = () => instrumentDialog.showModal();
+  $('#solo-edit').onclick = openInstrumentDialog;
   instrumentDialog.addEventListener('close', () => {
     // Si es cancel·la la primera càrrega, la roda encara ha de poder sonar.
     if (reading) cancelSoloLoad();
@@ -2153,7 +2284,6 @@
   $('#map').addEventListener('click', e => showChordDetail(e.target.closest('.cell')));
   $('#studied').addEventListener('click', e => showChordDetail(e.target.closest('.study-row')));
   // Configuració
-  $('#s-instr').onchange = e => set('instr', e.target.value);
   $('#s-dev').onchange = e => { S.dev = e.target.value; saveS(); if (Pi.on) { Pi.stop(); micToggle(); } };
   for (const [id, [k]] of Object.entries(ranges)) {
     $(id).addEventListener('input', e => {
@@ -2168,12 +2298,15 @@
   $('#quick-mixer').addEventListener('input', adjustVolume);
   $('#b-calib').onclick = () => calibrate(false);
   $('#b-calib2').onclick = () => calibrate(true);
-  $('#b-midi').onclick = $('#w-midi').onclick = async () => {
+  $('#b-midi').onclick = $('#w-midi').onclick = $('#tip-midi').onclick = async e => {
+    const fromTip = e?.currentTarget === $('#tip-midi');
+    if (fromTip) dismissTip();
     const ok = await Pi.midi();
-    if (ok && Pi.midiNames.length) $('#w-error').hidden = true;
-    renderMic();
+    if (ok && midiReady()) $('#w-error').hidden = true;
+    inputChanged();
+    if (fromTip) toast($('#midi-res').textContent, 4000);
   };
-  Pi.onMidi = renderMic;
+  Pi.onMidi = inputChanged;
   $('#b-export').onclick = () => {
     const blob = new Blob([SRS.exportAll()], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
@@ -2192,6 +2325,12 @@
   document.addEventListener('keydown', e => {
     if (e.metaKey || e.ctrlKey || e.altKey || $('dialog[open]')) return;
     const k = e.key;
+    if (!inputTip.hidden && k === 'Escape') {
+      e.preventDefault(); dismissTip(); return;
+    }
+    if (!soloPanel.hidden && k === 'Escape') {
+      toggleSoloPanel(false); soloToggle.focus(); return;
+    }
     if (!mixPanel.hidden && k === 'Escape') { closeMixer(); return; }
     if (k === 'Escape' && !$('#tempo-adjust').hidden) {
       toggleTempo(false); tempo.focus(); return;
@@ -2203,7 +2342,7 @@
       // Les fletxes horitzontals mouen el lliscador sense saltar cap acord.
       if (k === 'ArrowLeft' || k === 'ArrowRight') return;
     } else if (e.target.closest('input, textarea, select')) return;
-    if (k === ' ' && e.target.closest?.('.defaults, #v-ajustes button, #v-ajustes summary, #v-progreso button, #v-progreso summary, #b-about, #nav-toggle, #b-tempo, #b-session, #stage-source, .mix-toggle, #mix-panel, .chart-chord, .solo-action')) return;
+    if (k === ' ' && e.target.closest?.('.defaults, #v-ajustes button, #v-ajustes summary, #v-progreso button, #v-progreso summary, #b-about, #nav-toggle, #b-tempo, #b-session, #stage-source, .mix-toggle, #mix-panel, .chart-chord, #solo-wrap, #input-tip')) return;
     if (k === ' ') { e.preventDefault(); if (e.target.blur) e.target.blur(); togglePlay(); }
     else if (k === 'ArrowRight' || k === 'n' || k === 'N') skip();
     else if ((k === 'h' || k === 'H') && !e.repeat) toggleHint();
@@ -2218,11 +2357,11 @@
   // En segon pla el navegador pot suspendre la interfície però mantenir l’àudio.
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 
-  // La mateixa tria d’instrument serveix en entrar i des de la guia de pràctica.
-  $('#b-welcome').onclick = () => { $('#dlg-about').close(); welcome(); };
-  function welcome() {
+  // La guia permet provar l'afinació sense haver d'iniciar la pràctica.
+  $('#b-welcome').onclick = () => {
+    $('#dlg-about').close();
     const d = $('#dlg-welcome');
-    const options = Object.keys(INSTR).map(k => [k, ...t('instr.' + k).split(' · ')]);
+    const options = Object.keys(INSTR).map(k => [k, instrumentKey(k), t('instr.' + k)]);
     const example = () => symText({ pc: writtenPc(0), q: 'maj7' }, false);
     $('#w-concert').textContent = symText({ pc: 0, q: 'maj7' }, false);
     $('#w-written').textContent = example();
@@ -2235,14 +2374,8 @@
     }, true);
     $('#w-error').hidden = true;
     renderMic();
-    d.returnValue = '';
-    d.addEventListener('close', () => {
-      S.welcomed = true;
-      saveS();
-      if (d.returnValue === 'ok' && $('#v-practicar').hidden) location.hash = '#practicar';
-    }, { once: true });
     d.showModal();
-  }
+  };
 
   // ---------------- Inicialització ----------------
   A.applyVolumes(S.vol);
@@ -2253,6 +2386,5 @@
   renderStreak();
   route();
   requestAnimationFrame(frame);
-  if (!S.welcomed) welcome();
   window.RC = { S, P, onNote, play, stop, skip, set };
 }

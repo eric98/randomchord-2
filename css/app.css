@@ -177,7 +177,7 @@ main { min-height: 0; overflow: auto }
 .chart b, .chord { font-variant-numeric: lining-nums; font-synthesis: none }
 .stage {
   --active: var(--lemon); --degrees: #fffdf7;
-  position: relative; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) 18%;
+  position: relative; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) minmax(18%, max-content);
   container-type: size; padding-inline: var(--left) var(--right);
 }
 .stage[data-preview=true] { --active: var(--lilac); --degrees: var(--lilac) }
@@ -256,9 +256,13 @@ main { min-height: 0; overflow: auto }
   font: 900 clamp(15px, 1.65vw, 24px)/1.1 var(--condensed);
   padding-inline: calc(2% + var(--left)) calc(2% + var(--right));
 }
-.listening { --sep: 2px solid var(--night); background: var(--cream); min-height: clamp(60px,10.6dvh,138px); gap: 2.4%; position: relative }
+.listening {
+  --sep: 2px solid var(--night); --gutter: max(2%, 50% - 19em);
+  background: var(--cream); min-height: clamp(54px,8.5dvh,98px); gap: 1.8%; position: relative;
+  padding-inline: calc(var(--gutter) + var(--left)) calc(var(--gutter) + var(--right));
+}
 .listening::after { content: ""; height: 2px; position: absolute; bottom: 0; inset-inline: 2%; background: var(--night) }
-.ear { flex: 1 1 28%; max-width: 22em }
+.ear { flex: 1 }
 .ear-l, .micbtn, .guide-switch { display: flex; align-items: center; justify-content: center; gap: .45em }
 .ear-ic, .micbtn svg { flex: none; width: 1.86em; height: 1.86em }
 .ear.off .ear-ic { opacity: .6 }
@@ -279,6 +283,38 @@ main { min-height: 0; overflow: auto }
 .lvl { width: 3.8em; overflow: hidden }
 .lvl i { height: 100%; display: block; background: #147328; border-radius: inherit }
 .micbtn.on { color: #11652a } .micbtn.wait { opacity: .6 }
+/* En repòs, la pista ocupa la fila de pulsacions sense tapar els graus. */
+#input-tip:not([hidden]) + .beats { display: none }
+#input-tip {
+  --width: min(336px, 100% - 16px);
+  --offset: clamp(8px, var(--anchor) - var(--left) - var(--width) * .6, 100% - var(--width) - 8px);
+  position: relative; align-self: end; left: var(--offset); margin-bottom: 7px;
+  width: var(--width); padding: 10px 14px 12px; color-scheme: light;
+  background: var(--paper); color: var(--night); border: 2px solid; border-radius: 9px;
+  box-shadow: 0 6px 18px #0003; font: 500 14px/1.4 var(--f);
+}
+#input-tip h3 { margin: 0 30px 5px 0; font: 900 20px/1.1 var(--condensed) }
+#input-tip p { margin: 0; text-wrap: pretty }
+#input-tip button { border: 0; background: transparent; padding: 0 }
+#tip-close {
+  position: absolute; top: 0; right: 0; width: 40px; height: 40px;
+  display: grid; place-items: center; font-size: 18px;
+}
+#tip-actions button {
+  font-weight: 750; color: var(--cobalt); text-decoration: underline;
+  text-underline-offset: .15em; white-space: nowrap;
+}
+#input-tip button:hover { color: var(--cobalt-ink) }
+@media (max-height: 740px), (max-width: 360px) {
+  #input-tip { padding: 7px 12px 9px; font-size: 13px }
+  #input-tip h3 { margin-bottom: 3px; font-size: 18px }
+  #tip-close { height: 34px }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  #input-tip { --width: min(580px, 100% - 16px); padding: 8px 36px 8px 10px; font-size: 12px }
+  #input-tip h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  #tip-close { top: 50%; transform: translateY(-50%) }
+}
 .btn:disabled { opacity: .45; cursor: default }
 #b-listen[aria-expanded=true], #b-listen:hover { background: #e8e4da }
 .mix-toggle[data-volume=mute] { --wave-near: none; --wave-far: none; --slash: #000 }
@@ -293,28 +329,43 @@ main { min-height: 0; overflow: auto }
 :is(.guide-switch, .pref-switch) input:checked { background: var(--cobalt) }
 :is(.guide-switch, .pref-switch) input:checked::before { margin-left: auto }
 
-/* Els dos selectors d’Escales comparteixen l’interruptor del solista. */
-#solo-wrap { display: flex; align-items: center; gap: .6em; padding-block: 4px 6px }
-#solo-title { flex: none; white-space: nowrap; letter-spacing: -.025em }
-#solo-title span:last-child { display: none }
-.solo-choice { display: grid; grid-template-columns: 9.5em 14.5em; gap: .45em }
-.solo-choice :is(select, .picker-toggle) {
-  border: var(--sep); border-radius: 5px; background: var(--paper); color: var(--night);
-  font: inherit; letter-spacing: -.015em; text-overflow: ellipsis; white-space: nowrap;
-  min-height: 2em; width: 100%; padding: .2em 1.65em .2em .6em; cursor: pointer;
-  position: relative; overflow: hidden; text-align: left;
+/* L’afinació es manté al mateix lloc en els tres exercicis. */
+.tuning { flex: none; padding-right: 1.8%; border-right: var(--sep) }
+.tuning :is(select, button), #solo-toggle, #solo-panel :is(select, .picker-toggle) {
+  display: flex; align-items: center; justify-content: center; gap: .45em;
+  min-height: max(34px, 2em); padding: .25em .6em; background: var(--paper);
+  color: var(--night); border: var(--sep); border-radius: 5px;
+  font: inherit; white-space: nowrap; letter-spacing: -.015em;
 }
-.solo-choice .picker-toggle::after {
-  content: ""; position: absolute; top: 50%; right: .6em; transform: translateY(-50%);
-  border: .22em solid transparent; border-bottom: .32em solid; border-top: 0;
+.tuning :is(select, button) { width: max(48px, 3.4em); padding-inline: .2em; gap: .28em }
+.tuning button[aria-expanded=true] { color: var(--paper); background: var(--night); border-color: var(--night) }
+#solo-wrap { flex: 1; display: flex; justify-content: center }
+#solo-toggle { width: 100%; max-width: 22em }
+#solo-summary { overflow: hidden; text-overflow: ellipsis }
+#solo-toggle:disabled {
+  background: #e6e5df; border-color: #a7a69f; color: #65655e; cursor: default;
 }
-.solo-choice :is(select, .picker-toggle):enabled:hover { border-color: var(--cobalt); color: var(--cobalt) }
-.solo-choice :is(select:open, .picker-toggle[aria-expanded=true]):enabled {
-  background: var(--cobalt); border-color: var(--cobalt); color: var(--paper);
+#solo-voice { flex: none; min-width: 44px; padding-left: 0; border-left: none; gap: .45em }
+#solo-panel {
+  position: absolute; z-index: 5; bottom: calc(100% + 4px);
+  inset-inline: var(--left) var(--right); margin-inline: auto;
+  width: min(22em, 100% - var(--left) - var(--right) - 16px);
+  display: grid; align-items: center; grid-template-columns: auto minmax(0, 1fr);
+  gap: .42em .9em; padding: .75em .9em .6em;
+  background: var(--paper); border: 2px solid var(--night); border-radius: 10px;
+  box-shadow: 0 6px 18px #0003; font: 900 clamp(15px,1.35vw,22px)/1.1 var(--condensed);
 }
-.solo-choice :is(option, optgroup) { background: var(--paper); color: var(--night) }
-.solo-choice :disabled {
-  background: #e6e5df; border-color: #a7a69f; color: #65655e; cursor: default; opacity: 1;
+#solo-panel > p {
+  grid-column: 1 / -1; margin: .25em 0 0; padding-top: .55em;
+  border-top: 1px solid #06071c44; text-align: center; font: 500 .9em/1.2 var(--f);
+}
+.solo-sound { display: flex; align-items: center; gap: .3em }
+#solo-panel :is(select, .picker-toggle) {
+  width: 100%; justify-content: space-between; padding-inline: .5em; border-width: 1.5px;
+}
+#solo-panel .picker-toggle { display: block; position: relative; overflow: hidden; text-overflow: ellipsis; text-align: left; padding-right: 1.6em }
+#solo-toggle[aria-expanded=true], #solo-panel .picker-toggle[aria-expanded=true] {
+  background: var(--cobalt); color: var(--paper); border-color: var(--cobalt);
 }
 .solo-action {
   display: inline-flex; align-items: center; justify-content: center;
@@ -323,33 +374,15 @@ main { min-height: 0; overflow: auto }
 }
 .solo-action svg { width: max(20px, 1.3em); height: max(20px, 1.3em) }
 .solo-action:hover { color: var(--cobalt) }
-#solo-voice { flex: none; min-width: 44px; padding-left: 0; border-left: none }
-@media (max-width: 699px) and (orientation: portrait), (max-width: 479px) {
-  #solo-wrap { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px }
-  #solo-title { font-size: clamp(12px, 3.4vw, 15px); line-height: 1.25 }
-  #solo-edit { grid-column: 2; grid-row: 1; min-height: 24px }
-  .solo-choice { grid-column: 1/-1; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px; font-size: clamp(13px, 3.8vw, 18px) }
-  .solo-choice :is(select, .picker-toggle) { min-height: 30px; padding-inline: .35em 1.1em; border-width: 1px }
-  .solo-choice .picker-toggle::after { right: .35em }
-  #solo-voice input { font-size: 15px }
+@media (max-width: 479px) {
+  .tuning, #solo-toggle, #solo-voice { font-size: clamp(13px,3.8vw,16px) }
+  #solo-toggle { padding-inline: .38em; gap: .32em }
+  #solo-panel { padding: .6em; gap: .4em .6em; width: min(21em, 100% - 16px) }
 }
-@media (max-width: 374px) {
-  .solo-choice { grid-template-columns: 3fr 5fr; font-size: max(12px, 3.7vw) }
-  .solo-choice :is(select, .picker-toggle) { letter-spacing: -.04em; padding-inline: .25em 1em }
-}
-@media (min-width: 480px) and (max-height: 540px) {
-  #solo-wrap { gap: .4em; padding-block: 0 2px }
-  .solo-choice { gap: .4em }
-  .solo-choice :is(select, .picker-toggle) { min-height: 28px; padding-inline: .35em 1.2em }
-  .solo-choice .picker-toggle::after { right: .35em }
-}
-@media (min-width: 480px) and (max-width: 799px) and (orientation: landscape) {
-  #solo-title span:first-child { display: none }
-  #solo-title span:last-child { display: inline }
-  .solo-choice { grid-template-columns: 9.5em 13.5em }
-}
-@media (min-width: 480px) and (max-width: 699px) and (max-height: 540px) and (orientation: landscape) {
-  .solo-choice { grid-template-columns: 8.75em 13.5em }
+@media (max-height: 540px) and (orientation: landscape) {
+  #solo-panel { bottom: 100%; padding-block: .45em; gap: .28em .8em }
+  #solo-panel > p { padding-top: .3em }
+  .tuning :is(select, button), #solo-toggle { min-height: max(29px, 2em) }
 }
 
 /* ---------- Controls de reproducció ---------- */
@@ -490,7 +523,7 @@ input[type=range] { accent-color: var(--cobalt); height: 32px }
   }
   .mix-head { grid-column: 1 / -1 }
   #quick-mixer { display: contents }
-  /* Sense solista, el clic aprofita tota la fila i el general continua a baix a la dreta. */
+  /* Amb sis canals, el penúltim ocupa tota la fila i el general continua a baix a la dreta. */
   #quick-mixer label:nth-child(5):nth-last-child(2) { grid-column: 1 / -1 }
   #quick-mixer label:last-child { grid-column: 2; padding: 0; border: 0 }
   #quick-mixer label { font-size: 13px; gap: 5px }
@@ -514,7 +547,7 @@ dialog.fallback[open]:not(.panel) {
 .dlg::backdrop { background: rgb(8 10 30 / .55) }
 .dlg h2 { font-size: 26px; line-height: 1.1 }
 
-/* La benvinguda i la guia comparteixen capçalera i exemples de lectura. */
+/* Els dos panells de la guia comparteixen capçalera i exemples de lectura. */
 .dlg.booklet {
   --pad: 24px; --gap: 16px; --rule: #a79f8e;
   width: min(810px, 100% - var(--left) - var(--right) - 24px); max-width: none;
@@ -678,7 +711,7 @@ dialog.fallback[open]:not(.panel) {
   .stage[data-mode=scale][data-help=true] .music { grid-template-rows: 53% 47% }
   .chordwrap { padding: max(42px,12cqh) 4% 1cqh; grid-template-rows: 68% 32% }
   .stage[data-help=true] .chordwrap { padding: max(42px,10cqh) 4% 0 }
-  .stage { grid-template-rows: minmax(0,1fr) 16% }
+  .stage { grid-template-rows: minmax(0,1fr) minmax(16%, max-content) }
   .chord { font-size: min(108cqh, calc(100cqw / var(--units))) }
   .stage[data-help=true] .chord-guide { font-size: min(92cqh, calc(100cqw / var(--cells) / var(--digit-width, .83))) }
   .stage[data-mode=scale] .chord-guide { font-size: min(42cqh,8.5cqw) }
@@ -733,7 +766,7 @@ dialog.fallback[open]:not(.panel) {
   #v-practicar { grid-template-rows: var(--head) 11.8dvh minmax(0,1fr) auto }
   .chart { --side: 3.7vw }
   .chart b { font-size: min(71cqh, calc(93cqw / var(--units))) }
-  .stage { grid-template-rows: minmax(0,1fr) 21% }
+  .stage { grid-template-rows: minmax(0,1fr) minmax(21%, max-content) }
   .chordwrap { padding: 5cqh 2.5% 0; grid-template-columns: 46% 52%; grid-template-rows: 1fr; gap: 2%; align-items: stretch }
   .stage[data-help=true] .chordwrap { padding: 6cqh 4% 0; grid-template-columns: 1fr; grid-template-rows: 65% 35%; gap: 0 }
   .stage[data-help=false] .chord-guide { font-size: min(44cqh, calc(100cqw / var(--cells) / var(--digit-width, .83))) }
@@ -745,7 +778,7 @@ dialog.fallback[open]:not(.panel) {
   .beats i { width: 7cqh }
   #b-reveal { font-size: clamp(12px,3.2dvh,17px); min-height: 27px; padding: .24em .85em; border-width: 1px; right: calc(1.7% + var(--right)) }
   .cardinfo { top: 2cqh; left: 1.4cqw; font-size: min(3.2dvh,14px) }
-  .listening { min-height: 12dvh; font-size: clamp(12px,min(2.5vw,3.6dvh),18px) }
+  .listening { min-height: max(36px, 12dvh); font-size: clamp(12px,min(2.5vw,3.6dvh),18px) }
   .micbtn, .guide-switch { min-height: 2em }
   .transport { min-height: calc(14dvh + var(--bottom)); padding-block: 2px calc(2px + var(--bottom)); gap: 1%; font-size: min(2.25vw,4.2dvh) }
   .transport .tbtn:not(.sm) { min-width: 32px; min-height: 34px }

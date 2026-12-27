@@ -6,7 +6,7 @@ RandomChord és una aplicació web per practicar acords i improvisar amb acompan
 
 ## Què vols practicar?
 
-| Mode | Exercici | Exemple amb Cmaj7 |
+| Exercici | Què cal fer | Exemple amb Cmaj7 |
 | --- | --- | --- |
 | **Acords** | Toca els graus demanats en qualsevol ordre i octava. | Toca do, mi, sol i si. També pots començar pel si. |
 | **Permutacions** | Segueix l’ordre indicat. La marimba et pot fer de guia. | Si veus **3 → 7 → 1 → 5**, toca mi, si, do i sol. |
@@ -14,24 +14,34 @@ RandomChord és una aplicació web per practicar acords i improvisar amb acompan
 
 ## El primer acord
 
-1. El primer cop que obris RandomChord, tria l’afinació del teu instrument. Per exemple, **Do** per a piano, guitarra o veu, **Si♭** per a trompeta en si bemoll i **Mi♭** per a saxo alt. L’exemple de sota mostra quin acord llegiràs quan soni un **CΔ7**.
-2. Si vols que RandomChord detecti les notes, prem **Activa el micròfon** o **Connecta MIDI**. Amb el micròfon, posa’t auriculars perquè l’acompanyament no interfereixi en la detecció. Prem **Comença a Practicar**.
-3. Tria **Acords** a la pantalla principal. Obre **Seqüència**, deixa marcats els graus **1, 3, 5 i 7** i selecciona **Fàcil** a **Canvi d’acord**. Si ja ets a **Progressions**, passa primer a **Aleatori** per veure aquest selector.
+RandomChord s’obre directament a **Practicar**. Prem **▶** per escoltar l’acompanyament. A **Normal**, la roda avança al tempo que hagis triat. Sense micròfon actiu ni entrada MIDI connectada, els acords i les permutacions queden fora de la puntuació i del repàs.
+
+Per provar la detecció de notes amb **Cmaj7**, comença amb la reproducció aturada.
+
+1. Tria **Acords**. La primera vegada que entris a **Acords** o **Permutacions**, veuràs una pista al costat del micròfon. Pots tancar-la tocant qualsevol altre punt de la pantalla.
+2. Activa el micròfon o connecta un teclat MIDI. Amb el micròfon, posa’t auriculars perquè no capti l’acompanyament. L’aplicació t’ho recordarà la primera vegada que l’activis.
+3. Obre **Seqüència**, deixa marcats els graus **1, 3, 5 i 7** i selecciona **Fàcil** a **Canvi d’acord**. Si ja ets a **Progressions**, passa primer a **Aleatori** per veure aquest selector.
 4. A **Ordre dels acords**, selecciona **Progressions**. A **Tipus**, tria **Progressió personalitzada** i escriu `Cmaj7`. A **En repetir**, tria **Següent per quartes**. Tanca **Seqüència** i prem **▶** a la barra inferior o la barra espaiadora. Amb el xifrat de jazz veuràs **CΔ7**. L’acord es mantindrà fins que l’hagis completat.
 
 Toca **do, mi, sol** i un altre **do** més agut. Veuràs tres graus marcats en verd, perquè repetir el do en una altra octava només compta una vegada. Toca **si** per completar l’acord.
 
-El botó **?** obre la **Guia de pràctica**. Hi trobaràs un exemple amb **D-7** i **G7** i podràs tornar a **Instrument i entrada d’àudio**. Si estàs tocant, l’acompanyament es posa en pausa mentre consultes la guia. Prem **▶** quan vulguis reprendre’l.
+A **Fàcil**, RandomChord espera que completis l’acord. Si no hi ha cap entrada activa, un avís t’indica que cal activar el micròfon o connectar un teclat MIDI perquè la roda avanci automàticament.
 
-En els modes **Acords** i **Permutacions**, prem la icona del micròfon al costat de la nota detectada per activar o desactivar l’escolta des de la pantalla principal.
+## Controls de pràctica
 
-Pots canviar l’**afinació de l’instrument** a **Configuració** mentre toques. Si passes de piano a trompeta en si bemoll, el **Cmaj7** que sona es llegeix com a **Dmaj7**. Al pentagrama veuràs **re, fa♯, la i do♯**. La progressió personalitzada també es llegeix i s’edita en l’afinació de l’instrument. El so, el tempo i els encerts es mantenen.
+El botó **?** obre la **Guia de pràctica**. Hi trobaràs un exemple amb **D-7** i **G7**. A **Instrument i entrada d’àudio** pots consultar quina afinació correspon al teu instrument, veure l’exemple **Sona / Llegeixes** i triar com vols que RandomChord detecti les notes. Si estàs tocant, l’acompanyament es posa en pausa mentre consultes la guia. Prem **▶** quan vulguis reprendre’l.
+
+En els exercicis **Acords** i **Permutacions**, prem la icona del micròfon al costat de la nota detectada per activar o desactivar l’escolta. També pots connectar un teclat MIDI des de **Configuració → Escolta**.
+
+A **Practicar**, el botó de l’esquerra de la franja crema mostra l’afinació del teu instrument en tots tres exercicis. Tria **C** per a piano, guitarra o veu, **B♭** per a trompeta en si bemoll, **E♭** per a saxo alt o **F** per a trompa. A **Configuració → Lectura** pots triar la clau, el xifrat i l’idioma.
+
+Si passes de piano a trompeta en si bemoll, el **Cmaj7** que sona es llegeix com a **Dmaj7**. Al pentagrama veuràs **re, fa♯, la i do♯**. La progressió personalitzada també es llegeix i s’edita en l’afinació de l’instrument. El so, el tempo i els encerts es mantenen.
 
 Els graus es mostren sense alteracions. Per exemple, si veus **Cm7♭5** i l’ordre **5 3 7 1**, toca sol♭, mi♭, si♭ i do. Si l’exercici demana la tretzena de **C7♭9** i ha de ser menor, el xifrat ho concreta amb **C7♭9(♭13)**. El grau **13** correspon aleshores a la♭.
 
 Prem **Ajuda** o la tecla **H** per mostrar o amagar el pentagrama. Amb l’ajuda activada veuràs els encerts en verd. Sota el pentagrama, les notes de l’acord destaquen en negreta. L’ajuda comença desactivada i el navegador recorda la teva tria.
 
-Prem l’**altaveu** de la barra inferior, a la dreta dels bpm, per ajustar el baix, el piano, la bateria, la marimba, el clic i el volum general mentre toques. A **Escales** també hi pots ajustar el volum del solista. El control **Clic** regula el metrònom mentre sona la base. El compàs d’entrada se sent encara que el clic estigui a zero i respecta el volum general. El navegador desa la mescla. La icona indica el volum general, que és l’últim control i comença al 100 %. **Restablir** recupera els volums inicials i manté l’estil i el tempo. Pots escoltar l’acord amb la tecla **L**.
+Prem l’**altaveu** de la barra inferior, a la dreta dels bpm, per ajustar el baix, el piano, la bateria, el clic i el volum general mentre toques. A **Permutacions** hi trobaràs també el control **Guia** per ajustar el volum de la marimba. A **Escales** hi trobaràs el del **Solista**. El control **Clic** regula el metrònom mentre sona la base. El compàs d’entrada se sent encara que el clic estigui a zero i respecta el volum general. El navegador desa la mescla. La icona indica el volum general, que és l’últim control i comença al 100 %. **Restablir** recupera els volums inicials i manté l’estil i el tempo. Pots escoltar l’acord amb la tecla **L**.
 
 ## Improvisa sobre un ii–V–I
 
@@ -45,7 +55,7 @@ A **Escales** pots improvisar lliurement, sense puntuació. El micròfon s’apa
 
 ## Fes quatre compassos amb un solista
 
-A **Escales**, activa l’interruptor de **Solista · Cada quatre compassos**. El primer desplegable permet triar l’**Articulació** i el segon, l’**Instrument** que sonarà.
+A **Escales**, activa l’interruptor **Solista** a la dreta de la franja crema. Prem el botó que mostra el músic i el so seleccionats, per exemple **Charlie Parker · Saxo alt**. Al menú, tria el fraseig a **Articulació** i el so a **Instrument**. La indicació **Torns de quatre compassos** et recorda quan us alterneu.
 
 | Família | Articulació | Instrument en seleccionar-la | Què pots escoltar |
 | --- | --- | --- | --- |
@@ -55,7 +65,7 @@ A **Escales**, activa l’interruptor de **Solista · Cada quatre compassos**. E
 | Trompeta | Chet Baker | Trompeta · VSCO 2 CE | Frases més llargues que les de Parker i més espai entre atacs. |
 | | Lliure | Conserva l’instrument actual | El fraseig general de RandomChord. |
 
-Després pots triar qualsevol altre instrument, inclòs un so del teu ordinador. Si tornes a seleccionar el músic, recuperaràs el seu instrument predeterminat. Quan apagues el solista, els dos selectors queden grisos i bloquejats. En tornar-lo a encendre recuperes la combinació que havies triat.
+Després pots triar qualsevol altre instrument, inclòs un so del teu ordinador. Si tornes a seleccionar el músic, recuperaràs el seu instrument predeterminat. Quan apagues el solista, el botó amb el músic i el so queda gris i el menú es bloqueja. En tornar-lo a encendre recuperes la combinació que havies triat.
 
 Per comparar el fraseig, prova **Charlie Parker** amb el **ii–V–I major** en 4/4 i swing a 165 bpm. Després tria **Chet Baker** i torna a seleccionar manualment el saxo alt Weresax. Així sents les dues articulacions amb el mateix timbre.
 
@@ -100,7 +110,7 @@ Prova d’identificar les **aproximacions cromàtiques** dins de les frases. Sob
 
 ### Toca amb un so del teu ordinador
 
-A **Escales**, activa el solista, obre **Instrument**, selecciona **Carrega un instrument** i prem **Tria un fitxer**. Tens dues opcions.
+A **Escales**, activa el solista i prem el botó amb el músic i el so. A **Instrument**, selecciona **Carrega un instrument** i prem **Tria un fitxer**. Tens dues opcions.
 
 - **Banc SoundFont 2** (`.sf2`, PCM de 16 bits, fins a 128 MiB). Tria un instrument del banc. El lector reprodueix la primera capa compatible amb cada nota i intensitat. Els efectes i les envolupants del banc poden sonar diferents de com ho fan en un altre reproductor.
 - **Una nota enregistrada** (fins a 15 segons i 8 MiB). Obre un WAV o un altre format que pugui descodificar el navegador. Confirma la **Nota original de la mostra**. Per exemple, si has enregistrat un la de 440 Hz, tria **A4 · MIDI 69**. RandomChord omet el silenci inicial, ajusta el nivell i transporta la mostra per tocar la resta de notes.
@@ -179,7 +189,7 @@ Amb la pràctica aturada o en pausa, prem qualsevol acord de la franja per comen
 
 En tots els modes, també amb **Repetició espaiada**, la franja manté els quatre compassos fixos. El marcador avança d’esquerra a dreta. Quan acaba el quart compàs es renoven les quatre caselles. Prova la progressió `Cmaj7 A7 Dm7 G7`. En un 4/4 amb dos temps d’anticipació, al tercer temps de Dm7 ja veuràs G7 i els graus nous en **lila**. La franja continuarà marcant Dm7 fins al primer temps de G7.
 
-A **Permutacions**, l’interruptor **Instrument guia** de la pantalla principal activa o silencia la marimba. Toca a corxeres, amb swing quan tries aquest estil. A **Normal** es barregen tots els graus disponibles i es mostren només els que caben. Per exemple, si un acord dura dos temps i has triat **1 3 5 7 9**, et pot sortir **1 5 3 9**. La guia i la puntuació segueixen aquests quatre graus. A **Fàcil** tens temps per tocar-los tots. Una barra sota el grau indica quina nota toca. Quan apareix la nova permutació, la barra s’amaga. Pots acabar la permutació anterior mentre sona l’acord. Els encerts compten per a aquell acord.
+A **Permutacions**, l’interruptor **Guia** de la pantalla principal activa o silencia la marimba. Toca a corxeres, amb swing quan tries aquest estil. A **Normal** es barregen tots els graus disponibles i es mostren només els que caben. Per exemple, si un acord dura dos temps i has triat **1 3 5 7 9**, et pot sortir **1 5 3 9**. La guia i la puntuació segueixen aquests quatre graus. A **Fàcil** tens temps per tocar-los tots. Una barra sota el grau indica quina nota toca. Quan apareix la nova permutació, la barra s’amaga. Pots acabar la permutació anterior mentre sona l’acord. Els encerts compten per a aquell acord.
 
 A **Configuració → Pràctica → Anticipació del següent acord** pots triar un temps, dos temps (per defecte) o tot el compàs. També s’anticipen el pentagrama, si l’has activat, i el nom de l’escala a **Escales**. Quan tries un o dos temps d’anticipació, el primer temps de cada acord queda reservat per veure el xifrat que sona. A **Fàcil** o amb l’anticipació desactivada, el xifrat gran sempre correspon a l’acord que sona.
 
@@ -215,6 +225,13 @@ Si la barra es mou però no apareixen notes, atura l’acompanyament, obre **Con
 
 Si sents cops mentre sona l’acompanyament, abaixa **Clic** a zero al mesclador. El compàs d’entrada se seguirà sentint. Si els cops continuen durant la roda, compara el resultat amb el micròfon apagat i encès, preferiblement amb auriculars amb cable.
 
+Si sents interferències, obre **Configuració → Escolta → Diagnòstic d’àudio** abans de recarregar la pàgina. Fixa’t en quins comptadors pugen quan sents el soroll.
+
+- **Atacs amb retard** indica quants sons ha preparat tard l’aplicació i quants ha descartat per evitar que sonin de cop. **Retard màxim** mostra el retard més llarg en mil·lisegons.
+- **Talls de sortida** indica quantes vegades el navegador s’ha quedat sense àudio a punt per reproduir. Si apareix **Sense dades del navegador**, aquesta mesura no està disponible.
+
+Pots consultar aquestes dades amb el micròfon apagat. Els comptadors es mantenen en memòria fins que recarregues o tanques la pàgina.
+
 ## Execució en local
 
 Descarrega el projecte i executa aquesta ordre des de l’arrel del repositori amb Python 3.
@@ -237,7 +254,7 @@ RandomChord està escrit en HTML, CSS i JavaScript. S’executa al navegador sen
 | [Acompanyament](js/audio.js) | Programa les pulsacions i reprodueix la base de síntesi o enregistrada amb Web Audio. |
 | [Solista](js/solo.js) | Genera frases de quatre compassos segons l’harmonia, l’escala, la mètrica i l’estil. |
 | [Mostres](js/samples.js) i [lector SoundFont 2](js/soundfont.js) | Carreguen els bancs del solista i de la base o el fitxer que obres al dispositiu. |
-| [Desplegables](js/pickers.js) | Permeten triar el mode, el compàs, l’agrupació i l’acompanyament amb el ratolí, el teclat o la pantalla tàctil. |
+| [Desplegables](js/pickers.js) | Permeten triar l’exercici, l’afinació, el compàs, l’agrupació, l’acompanyament, l’articulació i l’instrument del solista amb el ratolí, el teclat o la pantalla tàctil. |
 | [Notació](js/notation.js) | Dibuixa el pentagrama en SVG. |
 | [Recursos visuals](assets/) | Inclou les imatges de la trompeta i les tipografies locals Noto Sans i Noto Music. |
 | [Repetició espaiada](js/srs.js) | Programa els repassos amb cinc caixes de Leitner i desa el progrés a `localStorage`. |
