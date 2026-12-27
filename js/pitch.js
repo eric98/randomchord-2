@@ -3,16 +3,17 @@
  */
 /* El dispositiu processa el senyal del micròfon amb el detector YIN, filtra el soroll i rep les notes MIDI. */
 (function () {
+  const defaultFloor = 0.004;
   const P = {
-    on: false, level: 0, floor: 0.004, sens: 0.5, holdMs: 70, minF: 55, maxF: 1500, aec: false,
+    on: false, level: 0, floor: defaultFloor, sens: 0.5, holdMs: 70, minF: 55, maxF: 1500, aec: false,
     onOnset: null, onPitch: null, midiOn: false, midiNames: [], error: null,
-    noSignal: false, fallback: false
+    noSignal: false, fallback: false, belowGate: false
   };
-  let stream = null, src = null, an = null, silent = null, buf, raw, stride, timer = 0, sr = 48000, d = null;
+  let stream = null, src = null, an = null, silent = null, buf, raw, stride, timer = 0, sr = 48000;
   let checkInput = null;
   let cand = null, candSince = 0, stable = null, quietSince = 0;
 
-  P.gate = () => Math.min(0.08, Math.max(0.005, P.floor * 2.2) * (1.7 - P.sens * 1.2));
+  P.gate = () => Math.min(0.08, Math.max(0.0005, P.floor) * 2.2 * (1.7 - P.sens * 1.2));
 
   P.start = async function (ctx, deviceId) {
     if (P.on) return true;
@@ -24,17 +25,18 @@
       const track = stream.getAudioTracks()[0];
       track.onended = () => { P.stop(); P.onEnded?.(); };
       src = ctx.createMediaStreamSource(stream);
-      // Conserva almenys dos períodes de la nota més greu també a 88,2 i 96 kHz.
+      // Reduïm només les dades que analitza YIN. A 48 kHz, per exemple,
+      // 1.024 mostres a 24 kHz cobreixen el mateix temps que 2.048 a 48 kHz.
       stride = 1;
-      while (ctx.sampleRate / stride > 54000) stride *= 2;
+      while (ctx.sampleRate / stride > 27000) stride *= 2;
       sr = ctx.sampleRate / stride;
-      an = ctx.createAnalyser(); an.fftSize = 2048 * stride; src.connect(an);
+      an = ctx.createAnalyser(); an.fftSize = 1024 * stride; src.connect(an);
       // Mantenim el graf actiu fins i tot sense acompanyament, sense reproduir el micròfon.
       silent = ctx.createGain();
       silent.gain.value = 0;
       an.connect(silent); silent.connect(ctx.destination);
       raw = new Float32Array(an.fftSize);
-      buf = stride === 1 ? raw : new Float32Array(2048);
+      buf = stride === 1 ? raw : new Float32Array(1024);
       checkInput = monitorInput(track, audio);
     } catch (e) {
       P.stop();
@@ -49,7 +51,7 @@
     if (stream) stream.getTracks().forEach(t => { t.onended = null; t.stop(); });
     src?.disconnect(); an?.disconnect(); silent?.disconnect();
     stream = src = an = silent = checkInput = null; stable = cand = null; quietSince = 0; P.level = 0;
-    P.noSignal = P.fallback = false;
+    P.noSignal = P.fallback = P.belowGate = false;
     calib = null;
     if (P.onPitch) P.onPitch(null);
   };
@@ -89,59 +91,69 @@
     if (!P.on) return;
     an.getFloatTimeDomainData(raw);
     if (stride > 1) {
+      // Mitjanes de blocs i filtre triangular per atenuar el soroll agut del micròfon.
       for (let i = 0; i < buf.length; i++) {
         let sum = 0;
         for (let j = 0; j < stride; j++) sum += raw[i * stride + j];
         buf[i] = sum / stride;
       }
+      let prev = buf[0];
+      for (let i = 1; i < buf.length - 1; i++) {
+        const cur = buf[i];
+        buf[i] = (prev + 2 * cur + buf[i + 1]) / 4;
+        prev = cur;
+      }
     }
-    let s = 0; for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i];
-    const rms = Math.sqrt(s / buf.length);
+    // Un desplaçament constant del senyal no ha de fer pujar el nivell ni el calibratge.
+    let sum = 0, energy = 0;
+    for (let i = 0; i < buf.length; i++) { sum += buf[i]; energy += buf[i] * buf[i]; }
+    const rms = Math.sqrt(Math.max(0, energy / buf.length - (sum / buf.length) ** 2));
     P.level = P.level * 0.7 + rms * 0.3;
     const now = performance.now();
-    if (checkInput) checkInput(s, now);
+    if (checkInput) checkInput(rms, now);
     if (calib) calib.push(rms);
-    if (rms < P.gate()) {
+    // Sense calibratge, admetem notes fins a 12 dB més fluixes només si
+    // són molt periòdiques. Respectem sempre el llindar mesurat amb la banda.
+    const gate = P.gate(), faint = rms < gate;
+    P.belowGate = rms < (P.floor === defaultFloor ? gate / 4 : gate);
+    const r = P.belowGate ? null : yin(buf, sr);
+    if (!r || (faint && r.clarity < 0.94) || r.f < P.minF * 0.99 || r.f > P.maxF * 1.01) {
       cand = null;
-      if (!quietSince) quietSince = now;
-      if (stable !== null && now - quietSince > 60) stable = null;
+      if (!faint) quietSince = 0;
+      else if (!quietSince) quietSince = now;
+      if (quietSince && now - quietSince > 60) stable = null;
       if (P.onPitch) P.onPitch(null);
     } else {
       quietSince = 0;
-      const r = yin(buf, sr);
-      if (r && r.clarity > 0.82 && r.f >= P.minF * 0.99 && r.f <= P.maxF * 1.01) {
-        const mf = 69 + 12 * Math.log2(r.f / 440), m = Math.round(mf);
-        if (P.onPitch) P.onPitch({ midi: m, cents: Math.round((mf - m) * 100), freq: r.f, clarity: r.clarity });
-        if (cand !== m) { cand = m; candSince = now; }
-        else if (!calib && now - candSince >= P.holdMs && stable !== m) {
-          stable = m;
-          if (P.onOnset) P.onOnset(m, 'mic', (now - candSince) / 1000 + buf.length / (2 * sr));
-        }
-      } else { cand = null; if (P.onPitch) P.onPitch(null); }
+      const mf = 69 + 12 * Math.log2(r.f / 440), m = Math.round(mf);
+      if (P.onPitch) P.onPitch({ midi: m, cents: Math.round((mf - m) * 100), freq: r.f, clarity: r.clarity });
+      if (cand !== m) { cand = m; candSince = now; }
+      else if (!calib && now - candSince >= P.holdMs && stable !== m) {
+        stable = m;
+        if (P.onOnset) P.onOnset(m, 'mic', (now - candSince) / 1000 + buf.length / (2 * sr));
+      }
     }
   }
 
   // Algorisme YIN (de Cheveigné i Kawahara) amb interpolació parabòlica.
   function yin(x, rate) {
-    if (!d || d.length < x.length) d = new Float32Array(x.length);
     const tauMax = Math.min(Math.ceil(rate / (P.minF * 0.98)), x.length >> 1);
     const tauMin = Math.max(2, Math.floor(rate / P.maxF));
     const W = x.length - tauMax;
+    // Tan bon punt tenim el primer mínim fiable, estalviem la cerca de períodes més llargs.
+    let run = 0, a = 1, b = 1;
     for (let tau = 1; tau <= tauMax; tau++) {
       let s = 0;
       for (let j = 0; j < W; j++) { const v = x[j] - x[j + tau]; s += v * v; }
-      d[tau] = s;
+      run += s;
+      const c = run ? s * tau / run : 1;
+      if (tau > tauMin && b < 0.15 && c >= b) {
+        const den = a + c - 2 * b, shift = den ? (a - c) / (2 * den) : 0;
+        return { f: rate / (tau - 1 + shift), clarity: 1 - b };
+      }
+      a = b; b = c;
     }
-    d[0] = 1; let run = 0;
-    for (let tau = 1; tau <= tauMax; tau++) { run += d[tau]; d[tau] = run ? d[tau] * tau / run : 1; }
-    let tau = -1;
-    for (let t = tauMin; t < tauMax; t++) {
-      if (d[t] < 0.15) { while (t + 1 < tauMax && d[t + 1] < d[t]) t++; tau = t; break; }
-    }
-    if (tau < 0) return null;
-    const a = d[tau - 1], b = d[tau], c = d[tau + 1];
-    const den = a + c - 2 * b, shift = den ? (a - c) / (2 * den) : 0;
-    return { f: rate / (tau + shift), clarity: 1 - b };
+    return null;
   }
 
   // El calibratge mesura el soroll de fons i la part de l’acompanyament que capta el micròfon.
@@ -154,7 +166,7 @@
         if (calib !== samples) { res(null); return; }
         const v = calib.slice().sort((a, b) => a - b); calib = null;
         const p95 = v.length ? v[Math.floor(v.length * 0.95)] : P.floor;
-        P.floor = Math.max(0.0025, p95);
+        P.floor = Math.max(0.0005, p95);
         res(P.floor);
       }, ms || 1800);
     });

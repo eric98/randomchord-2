@@ -1,19 +1,25 @@
 /* SPDX-FileCopyrightText: 2026 Eric G.
  * SPDX-License-Identifier: GPL-3.0-only
  */
-/* Els quatre desplegables del faristol comparteixen la paleta del mesclador. */
-#quick-mode-toggle[aria-expanded=true] { color: var(--lemon) }
-.transport-options .picker-toggle {
+/* Els desplegables del faristol comparteixen la paleta del mesclador. */
+#quick-mode-toggle[aria-expanded=true], #b-session[aria-expanded=true] { color: var(--lemon) }
+.transport-options .picker-toggle, .panel .picker-toggle {
   display: flex; align-items: center; justify-content: center; gap: .4em;
   background: var(--paper); color: var(--night); border: 2px solid; border-radius: 5px;
   line-height: 1.15; white-space: nowrap; padding: .2em .35em; min-height: 2em;
 }
-.transport-options .picker-toggle::after {
+.transport-options .picker-toggle::after, .panel .picker-toggle::after {
   content: ""; flex: none; border: .22em solid transparent; border-bottom: .32em solid; border-top: 0;
 }
 .transport-options .picker-toggle:disabled { opacity: .6; cursor: default }
-.transport-options .picker-toggle:enabled:hover { color: var(--cobalt) }
-.transport-options .picker-toggle[aria-expanded=true] { background: var(--cobalt); border-color: var(--cobalt); color: var(--paper) }
+.transport-options .picker-toggle:enabled[aria-expanded=false]:hover, .panel .picker-toggle[aria-expanded=false]:hover { color: var(--cobalt) }
+.transport-options .picker-toggle[aria-expanded=true], .panel .picker-toggle[aria-expanded=true] { background: var(--cobalt); border-color: var(--cobalt); color: var(--paper) }
+.panel .picker-toggle {
+  justify-content: space-between; min-height: 42px; padding: .35em .6em; text-align: left;
+  white-space: normal; font-size: 15px; font-weight: 600; border-width: 1.5px;
+}
+.panel .picker-toggle::after { border-top: .32em solid; border-bottom: 0 }
+.panel [data-picker=f-prog] { --width: 340px }
 #s-beats-toggle { flex: 1 0 auto }
 #s-group-toggle { flex: 1.4 0 auto }
 #s-style-toggle { flex: 2 0 auto }
@@ -31,6 +37,12 @@
   font: 900 24px/1 var(--condensed);
 }
 #picker-list { display: grid; gap: 2px; overflow-y: auto; overscroll-behavior: contain }
+.picker-popup[data-picker=f-solo] { --width: 350px }
+#picker-list [role=group]::before {
+  content: attr(aria-label); display: block; font-size: .82em;
+  color: var(--cobalt); font-weight: 800; padding: 6px 10px 0;
+}
+#picker-list [role=group] + div { border-top: 1px solid #06071c33 }
 #picker-list [role=option] {
   display: flex; align-items: center; justify-content: space-between; gap: .5em;
   padding: 6px 10px; min-height: 42px; cursor: pointer; border-radius: 3px;
@@ -57,7 +69,8 @@
   .picker-popup { --width: 340px; padding: 4px 8px 8px; font-size: 15px }
   #picker-title { padding-block: 4px 6px; font-size: 21px }
   #picker-list [role=option] { min-height: 34px }
-  .picker-popup:not([data-picker=quick-mode]) #picker-list {
+  .panel .picker-toggle { min-height: 34px; font-size: 14px }
+  .picker-popup[data-picker=s-group] #picker-list, .picker-popup[data-picker=s-style] #picker-list {
     grid-auto-flow: column; grid-template-rows: repeat(var(--rows), auto); grid-auto-columns: 1fr;
   }
 }

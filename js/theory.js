@@ -51,14 +51,16 @@
     harmonic: [[1, 0], [2, 2], [3, 3], [4, 5], [5, 7], [6, 8], [7, 11]]
   };
 
-  // Grafia preferent de la fonamental segons el tipus d’acord.
-  const ROOT_MAJ = [[0, 0], [1, -1], [1, 0], [2, -1], [2, 0], [3, 0], [4, -1], [4, 0], [5, -1], [5, 0], [6, -1], [6, 0]];
+  // Tòniques de la roda de quartes. Al punt de canvi d’armadura fem servir F♯.
+  const ROOT_MAJ = [[0, 0], [1, -1], [1, 0], [2, -1], [2, 0], [3, 0], [3, 1], [4, 0], [5, -1], [5, 0], [6, -1], [6, 0]];
   const ROOT_MIN = [[0, 0], [0, 1], [1, 0], [2, -1], [2, 0], [3, 0], [3, 1], [4, 0], [4, 1], [5, 0], [6, -1], [6, 0]];
   // D♯ø7 evita la doble alteració de la cinquena d’E♭ø7.
   const ROOT_HD = ROOT_MIN.map((r, i) => i === 3 ? [1, 1] : r);
 
   function noteName(n) { return LETTERS[n.l] + ACC[n.a]; }
   function spellRoot(pc, q) {
+    // Sense una tonalitat explícita, escrivim el dominant com a V (C♯7 de F♯).
+    if (q?.startsWith('7')) return spellInterval(spellRoot(pc - 7, 'maj7'), 5, 7);
     const tbl = q === 'm7b5' || q === 'm7b5b9' ? ROOT_HD : QUALITIES[q]?.minor ? ROOT_MIN : ROOT_MAJ;
     const [l, a] = tbl[mod(pc, 12)];
     return { l, a, pc: mod(pc, 12) };
@@ -149,30 +151,64 @@
     }
     return null;
   }
+  // En una roda pròpia, un ii–V o un V–I pot anunciar un canvi de tonalitat.
+  // Només en deduïm la grafia. Les altures introduïdes sempre es conserven.
+  function localKeys(chords) {
+    const changes = chords.filter(ch => !ch.repeat);
+    if (changes.length < 2) return;
+    const tonic = ch => ['maj7', '6', 'mMaj7', 'm6'].includes(ch.q);
+    let key;
+    for (let i = 0; i < changes.length; i++) {
+      const ch = changes[i], next = changes[i + 1];
+      if (next && mod(next.pc - ch.pc, 12) === 5) {
+        if (ch.q.startsWith('m7') && next.q.startsWith('7')) key = mod(ch.pc - 2, 12);
+        if (ch.q.startsWith('7') && (tonic(next) || (key == null && next.q === 'm7'))) key = next.pc;
+      }
+      if (tonic(ch)) {
+        // En una tonalitat major només el I i el IV són maj7 diatònics.
+        // Per exemple, després d’Emaj7, Amaj7 pot ser el IV i A♭maj7 obre un altre to.
+        const intervals = ch.q === 'maj7' ? [0, 5] : NAT;
+        if (key == null || !intervals.includes(mod(ch.pc - key, 12))) key = ch.pc;
+      }
+      if (key != null) ch.tonic = key;
+    }
+    for (let i = 1; i < chords.length; i++) {
+      if (chords[i].repeat) chords[i].tonic = chords[i - 1].tonic;
+    }
+  }
   // Conservem el xifrat i el format de la progressió mentre l’usuari l’edita.
   function transposeProgression(text, offset) {
     const shift = mod(offset, 12);
     if (!shift) return text;
-    return text.replace(/[^\s,|{}]+/g, token => {
+    const tokens = /[^\s,|{}]+/g;
+    const items = Array.from(text.matchAll(tokens), ([token]) => {
       // La barra de 6/9 forma part del sufix. Un baix explícit també s’ha de transposar.
       const parts = /^([A-Ga-g][b#♭♯]?)([^/]*(?:6\/9)?)(?:\/([A-Ga-g][b#♭♯]?))?$/.exec(token);
-      if (!parts) return token;
-      const [, root, suffix, bass] = parts;
-      const chord = parseChord(root + suffix);
-      if (!chord) return token;
-      const pc = mod(chord.pc + shift, 12);
-      const name = noteName(spellRoot(pc, chord.q)) + suffix;
+      if (!parts) return null;
+      const [, name, suffix, bass] = parts;
+      const chord = parseChord(name + suffix);
+      return chord && { ...chord, suffix, bass };
+    });
+    localKeys(items.filter(Boolean));
+    let index = 0;
+    return text.replace(tokens, token => {
+      const item = items[index++];
+      if (!item) return token;
+      const { pc, q, root, suffix, bass } = progressionChord(item, shift);
+      const name = noteName(root || spellRoot(pc, q)) + suffix;
       if (!bass) return name;
       // En una inversió, el baix conserva la grafia del grau (C/E passa a D/F♯).
       const bassPc = mod(parseChord(bass).pc + shift, 12);
       // L’editor només admet alteracions simples.
-      const tone = chordInfo(pc, chord.q).tones.find(n => n.pc === bassPc && Math.abs(n.a) <= 1);
+      const tone = chordInfo(pc, q, null, root).tones.find(n => n.pc === bassPc && Math.abs(n.a) <= 1);
       return name + '/' + noteName(tone || spellRoot(bassPc, 'maj7'));
     });
   }
+  // El percentatge permet escriure el signe musical amb qualsevol teclat.
+  const isRepeat = token => token === '%' || token === '𝄎';
   // Amb barres, els acords entre dues barres comparteixen compàs.
   // Sense barres conservem les rodes antigues, amb un compàs per acord.
-  function parseProgression(text, beats = Infinity) {
+  function parseProgression(text, beats = Infinity, tonic) {
     const source = String(text || '').trim().replace(/^\{(.*)\}$/s, '$1');
     const limit = Number.isInteger(beats) && beats > 0 ? beats : Infinity;
     const bars = [], bad = [];
@@ -180,8 +216,8 @@
     for (const part of source.split(source.includes('|') ? '|' : /[\s,]+/)) {
       const bar = [];
       for (const token of part.split(/[\s,]+/).filter(Boolean)) {
-        // El signe % conserva una casella pròpia i allarga l’últim acord, fins i tot entre compassos.
-        if (token === '%' && previous) {
+        // El signe conserva una casella pròpia i allarga l’últim acord, fins i tot entre compassos.
+        if (isRepeat(token) && previous) {
           bar.push({ ...previous, repeat: true });
           continue;
         }
@@ -195,28 +231,36 @@
       if (bar.length > limit) overflow = true;
       for (let i = 0; i < bar.length; i += limit) bars.push(bar.slice(i, i + limit));
     }
-    return { bars, chords: bars.flat(), bad, overflow };
+    const chords = bars.flat();
+    if (tonic == null) localKeys(chords);
+    else for (const chord of chords) chord.tonic = tonic;
+    return { bars, chords, bad, overflow };
   }
 
-  // Conservem la lletra de cada grau en transposar les terceres (G♯, E, C en do).
+  // Cada maj7 té tonalitat pròpia. El dominant anterior comparteix la seva grafia.
   function majorThirds(dominants) {
-    const chord = name => ({ ...parseChord(name), degree: LETTERS.indexOf(name[0]) + 1 });
-    const bars = [[chord('G#maj7')], [chord('Emaj7')], [chord('Cmaj7')]];
-    if (dominants) {
-      bars[0].push(chord('B7'));
-      bars[1].push(chord('G7'));
-      bars.push(['Dm7', 'G7'].map(name => ({ ...chord(name), inNextKey: true })));
-    } else bars.push([{ ...bars[2][0], repeat: true }]);
+    const { bars } = parseProgression(dominants
+      ? 'Abmaj7 B7 | Emaj7 G7 | Cmaj7 | Dm7 G7'
+      : 'Abmaj7 | Emaj7 | Cmaj7 | %');
+    // El ii–V del quart compàs està escrit en do i prepara l’obertura de la volta següent.
+    if (dominants) for (const item of bars[3]) item.nextOpening = bars[0][0];
     return bars;
   }
   // La franja i el motor resolen cada acord respecte a la mateixa tonalitat.
-  function progressionChord(item, key, nextKey) {
-    if (key == null) return item; // La progressió personalitzada ja està escrita en el seu to.
-    const tonic = item.inNextKey ? nextKey : key;
-    const pc = mod(tonic + item.pc, 12);
-    // Preferim una fonamental natural a E♯, B♯ o F𝄪.
-    if (!item.degree || NAT.includes(pc)) return { ...item, pc };
-    const root = spellInterval(spellRoot(tonic, 'maj7'), item.degree, item.pc);
+  function progressionChord(item, key, nextKey = key) {
+    if (key == null) return item;
+    const offset = item.nextOpening ? nextKey + item.nextOpening.pc : key;
+    const pc = mod(offset + item.pc, 12);
+    if (item.tonic == null) return { ...item, pc };
+    // Conservem el grau respecte a la tònica escrita, també en transportar un instrument.
+    const distance = mod(item.pc - item.tonic, 12);
+    const degree = NAT.indexOf(distance) + 1;
+    if (!degree) return { ...item, pc };
+    const tonic = spellRoot(offset + item.tonic, 'maj7');
+    const root = spellInterval(tonic, degree, distance);
+    // Evitem els dobles sostinguts a la fonamental i els triples a les escales
+    // de dominant. El viiø de F♯ major sí que necessita la lletra E♯.
+    if (Math.abs(root.a) > 1 || (root.a && NAT.includes(pc) && item.q.startsWith('7'))) return { ...item, pc };
     return { ...item, pc, root };
   }
 
@@ -224,11 +268,12 @@
   const rhythmA = 'C6 Am7 | Dm7 G7 | Em7 A7 | Dm7 G7 | Gm7 C7 | Fmaj7 Fm7';
   const turnaroundA = rhythmA + ' | Em7 A7 | Dm7 G7';
   const rhythmB = 'E7 | % | A7 | % | D7 | % | G7 | %';
+  const inC = text => parseProgression(text, Infinity, 0).bars;
   const PROGS = {
-    'ii-V-I': parseProgression('Dm7 | G7 | Cmaj7 | %').bars,
-    'ii-V-i': parseProgression('Dm7b5 | G7 | CmMaj7 | %').bars,
-    blues: parseProgression('C7 | F7 | C7 | Gm7 C7 | F7 | F7 | C7 | A7 | Dm7 | G7 | C7 A7 | Dm7 G7').bars,
-    rhythm: parseProgression([turnaroundA, rhythmA + ' | C6 | %', rhythmB, turnaroundA].join(' | ')).bars,
+    'ii-V-I': inC('Dm7 | G7 | Cmaj7 | %'),
+    'ii-V-i': inC('Dm7b5 | G7 | CmMaj7 | %'),
+    blues: inC('C7 | F7 | C7 | Gm7 C7 | F7 | F7 | C7 | A7 | Dm7 | G7 | C7 A7 | Dm7 G7'),
+    rhythm: inC([turnaroundA, rhythmA + ' | C6 | %', rhythmB, turnaroundA].join(' | ')),
     thirds: majorThirds(false),
     thirdsDom: majorThirds(true)
   };
@@ -237,5 +282,5 @@
   // Ordre de les fonamentals al mapa d’acords segons el cicle de quartes.
   const FOURTHS = [0, 5, 10, 3, 8, 1, 6, 11, 4, 9, 2, 7];
 
-  window.Theory = { LETTERS, NAT, ACC, QUALITIES, QUALITY_ORDER, SCALES, PROGS, PROG_ORDER, FOURTHS, mod, chordInfo, symbol, symbolText, spellRoot, noteName, parseChord, transposeProgression, parseProgression, progressionChord };
+  window.Theory = { LETTERS, NAT, ACC, QUALITIES, QUALITY_ORDER, SCALES, PROGS, PROG_ORDER, FOURTHS, mod, chordInfo, symbol, symbolText, spellRoot, noteName, parseChord, transposeProgression, parseProgression, progressionChord, isRepeat };
 })();

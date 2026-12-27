@@ -1,0 +1,250 @@
+/* SPDX-FileCopyrightText: 2026 Eric G.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+
+/* L’índex i els controls es desplacen per separat, amb el transport sempre a mà. */
+.settings-layout {
+  --pad: var(--page-pad);
+  --gap: clamp(12px, 2.2dvh, 30px);
+  display: grid;
+  grid-template-columns: calc(27% + var(--left)) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  font: 900 clamp(18px, 1.53vw, 27px)/1.2 var(--condensed);
+}
+#settings-nav, .settings-page {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#settings-nav {
+  padding: .3em .72em 1em calc(.72em + var(--left));
+  background: var(--cobalt);
+  color: var(--cream);
+  scrollbar-color: var(--lilac) transparent;
+}
+#settings-nav button {
+  display: block;
+  width: 100%;
+  min-height: max(44px, 2.62em);
+  padding: .42em .36em;
+  text-align: left;
+  border: none;
+  border-block-end: 1px solid var(--cream);
+  background: none;
+  color: inherit;
+}
+#settings-nav button[aria-current=true], .section-choice {
+  color: var(--night);
+  border-color: var(--lemon);
+  border-radius: 2px;
+  background: var(--lemon);
+}
+#settings-nav button:not([aria-current=true]):hover { color: var(--lemon) }
+.section-choice { display: none; padding: 6px 10px; min-height: 44px }
+#settings-picker { font: inherit; min-height: 0 }
+.settings-page {
+  display: grid;
+  align-content: start;
+  gap: var(--gap);
+  padding: var(--gap) calc(var(--pad) + var(--right)) var(--pad) var(--pad);
+  scrollbar-color: var(--rule) transparent;
+}
+.settings-page h2 { font: inherit; font-size: 1.85em; line-height: 1.1; margin: 0 }
+.setting-head, .settings-page label, .signal-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6em;
+}
+.settings-page output { flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums }
+.settings-page .defaults {
+  min-height: 40px;
+  font: inherit;
+  font-size: .9em;
+  color: var(--cobalt);
+}
+.settings-page .defaults::before { content: "↺"; font: 1.25em/1 system-ui }
+.settings-page .defaults:hover { text-decoration: underline }
+.settings-page :is(.btn, select, .tuning-choice, .seg button) {
+  font: inherit;
+  font-size: .95em;
+  color: var(--night);
+  border: 2px solid currentColor;
+  border-radius: 4px;
+  min-height: max(44px, 2.4em);
+  padding: .35em .6em;
+}
+.settings-page :is(.btn, .seg button) { background: transparent }
+.settings-page :is(.tuning-choice, select, option) { background: var(--paper); color-scheme: light }
+.settings-page .seg { gap: .6em }
+.settings-page .seg button { flex: 1 1 auto }
+.settings-page :is(.btn.primary, [aria-pressed=true]) {
+  background: var(--cobalt);
+  border-color: var(--cobalt);
+  color: var(--cream);
+}
+.settings-page .btn.danger { color: #962425 }
+.settings-page :is(button.btn, .seg button):enabled:hover, .settings-page label.btn:hover {
+  color: var(--cream);
+  background: var(--night);
+  border-color: var(--night);
+}
+.settings-page label.btn { cursor: pointer; position: relative }
+.settings-page label.btn:focus-within { outline: 3px solid var(--cobalt); outline-offset: 3px }
+.settings-page .help, .settings-page .credit, .settings-page .keys {
+  font: 500 clamp(15px, 1.17vw, 19px)/1.46 var(--f);
+  margin: 0;
+}
+.settings-page .help:empty { display: none }
+.settings-page .help { max-width: 70ch }
+.settings-page summary { cursor: pointer; padding: .4em 0; font-size: .9em; color: var(--cobalt) }
+.settings-page .pref-switch { cursor: pointer; min-height: 44px }
+.settings-page .pref-switch input { order: 1; background-color: #676353; font-size: .9em }
+.settings-page .pref-switch input:checked { background-color: var(--cobalt) }
+
+/* Les seccions i els exemples d’instrument admeten dues línies sense retallar el text. */
+.tuning-choice { display: flex }
+.tuning-choice, .section-choice { position: relative; align-items: center; justify-content: space-between; gap: .5em; text-wrap: balance }
+:is(.tuning-choice, .section-choice)::after { content: ""; border: .28em solid transparent; border-bottom: 0; border-top: .32em solid }
+:is(.tuning-choice, .section-choice) select { position: absolute; inset: 0; opacity: 0; height: 100%; cursor: pointer }
+:is(.tuning-choice, .section-choice):focus-within { outline: 3px solid var(--cobalt); outline-offset: 3px }
+
+/* El fons i el botó dels lliscadors comparteixen el mateix valor. */
+.settings-page input[type=range] {
+  --track: linear-gradient(to right, var(--cobalt) var(--fill), #7485bc var(--fill));
+  appearance: none;
+  display: block;
+  cursor: pointer;
+  width: 100%;
+  height: max(36px, 1.8em);
+  margin: 0;
+  background: none;
+}
+.settings-page input[type=range]::-webkit-slider-runnable-track {
+  background: var(--track);
+  height: .42em;
+  border-radius: .3em;
+}
+.settings-page input[type=range]::-webkit-slider-thumb {
+  appearance: none;
+  margin-top: -.44em;
+  width: 1.3em;
+  height: 1.3em;
+  border-radius: 50%;
+  border: .18em solid var(--cobalt);
+  background: var(--paper);
+}
+.settings-page input[type=range]::-moz-range-track {
+  background: var(--track);
+  height: .42em;
+  border-radius: .3em;
+}
+.settings-page input[type=range]::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 1.3em;
+  height: 1.3em;
+  border-radius: 50%;
+  border: .18em solid var(--cobalt);
+  background: var(--paper);
+}
+
+/* Escolta */
+.mic-input, .mic-levels, .mic-actions { display: grid; gap: var(--gap) }
+.mic-device { display: grid; grid-template-columns: 31% minmax(0, 1fr); align-items: center; gap: 1em }
+.signal-line { flex-wrap: wrap; row-gap: 4px }
+#micstat {
+  font: 600 clamp(13px, 1vw, 16px)/1.3 var(--f);
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+#micstat .dot.on { background: var(--cobalt); box-shadow: none }
+#mic-level {
+  --level: var(--cobalt);
+  --idle: #9da6e6;
+  display: block;
+  width: 95%;
+  justify-self: center;
+  height: 1.14em;
+  appearance: none;
+  background: var(--idle);
+  border: none;
+  border-radius: 0;
+  -webkit-mask: repeating-linear-gradient(to right, #000 0 4%, transparent 4% 5%);
+  mask: repeating-linear-gradient(to right, #000 0 4%, transparent 4% 5%);
+}
+#mic-level::-webkit-meter-bar { background: var(--idle); border: none; border-radius: 0; height: 100% }
+#mic-level::-webkit-meter-optimum-value { background: var(--level) }
+#mic-level::-moz-meter-bar { background: var(--level) }
+#mic-reading { font-variant-numeric: tabular-nums }
+.mic-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85em 1.3em }
+.mic-actions .help { grid-column: 1/-1 }
+.mic-actions .pref-switch { padding-inline-end: 6% }
+
+/* Dades i informació */
+.settings-page .reset-config { border-top: 1px solid var(--rule); padding-top: .6em }
+.settings-page .keys { gap: 0; grid-template-columns: minmax(5em, 24%) 1fr }
+.settings-page .keys :is(dt, dd) { padding: .7em 0; border-top: 1px solid var(--rule); color: inherit }
+.settings-page .credit { display: grid; gap: var(--gap) }
+.settings-page .credit h2 { font: 900 1.5em/1.1 var(--condensed) }
+.settings-page .credit p { margin: .4em 0 0 }
+.settings-page .credit a { color: var(--cobalt); font-weight: 700 }
+.settings-page .credit .byline { white-space: nowrap }
+.settings-page .credit section + section { border-top: 1px solid var(--rule); padding-top: var(--gap) }
+.settings-page .credit-files { display: flex; flex-wrap: wrap; column-gap: 1em }
+.settings-page .credit-files a { padding-block: .5em }
+
+/* Mòbil vertical */
+@media (max-width: 699px) and (orientation: portrait), (max-width: 479px) {
+  .settings-layout {
+    --pad: 5vw;
+    --gap: clamp(10px, 1.8dvh, 22px);
+    grid-template-columns: auto;
+    grid-template-rows: auto minmax(0, 1fr);
+    font-size: clamp(18px, 5vw, 23px);
+  }
+  #settings-nav { padding: var(--gap) var(--pad) 0; background: var(--night) }
+  #settings-nav button { display: none }
+  .section-choice { display: flex; font-size: 1.1em }
+  .settings-page { padding-left: var(--pad) }
+  .settings-page :is(.setting-head h2, h2[data-i18n="s.data"], h2[data-i18n="s.keys"]) { display: none }
+  .setting-head { order: 1; justify-content: flex-end }
+  #prefs-mic { --gap: clamp(8px, 1.1dvh, 16px); padding-block-start: 0 }
+  .mic-input {
+    margin-inline: calc(-1 * var(--pad));
+    padding: var(--gap) var(--pad);
+    background: var(--night);
+    color: var(--cream);
+    gap: .42em;
+  }
+  .mic-input :is(.help, #micstat) { color: var(--cream) }
+  .mic-device { grid-template-columns: auto; gap: .25em }
+  #micstat .dot.on { background: var(--lemon) }
+  #mic-level { --level: var(--lilac); --idle: #4a5088; width: 100% }
+  #mic-reading { min-height: 2lh }
+  .mic-actions { grid-template-columns: minmax(0, 1fr); gap: .3em }
+  .mic-actions .pref-switch { padding: 0 }
+}
+
+/* Mòbil horitzontal */
+@media (orientation: landscape) and (max-height: 540px) and (min-width: 480px) {
+  .settings-layout { --gap: 9px; font-size: clamp(16px, 2.35vw, 20px) }
+  #settings-nav { background: var(--night); padding-top: var(--gap) }
+  .section-choice { display: flex; position: sticky; top: 0; z-index: 1 }
+  #settings-nav button[aria-current=true] { display: none }
+  .settings-page :is(select, .tuning-choice, .btn, .seg button), .section-choice { min-height: 36px; border-width: 1.5px }
+  .settings-page h2 { font-size: 1.3em }
+  .settings-page .defaults { min-height: 34px; padding-block: 4px; white-space: nowrap }
+  #prefs-mic { --gap: 6px; grid-template-columns: minmax(0, 1fr) auto }
+  #prefs-mic :is(.mic-levels, .mic-actions, details, .signal-line, .help) { grid-column: 1/-1 }
+  #prefs-mic .setting-head h2 { display: none }
+  #prefs-mic .setting-head { grid-area: 1 / 2 }
+  .mic-input { display: contents }
+  .mic-device { grid-area: 1 / 1; gap: .5em }
+  .signal-line { column-gap: .35em }
+  #mic-level { grid-column: 1/-1; height: .9em; width: 92% }
+  .mic-levels { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.35em; align-items: end }
+  .mic-levels label { gap: .35em }
+  .mic-actions { gap: .35em 1.35em }
+  .mic-actions .pref-switch { padding: 0 }
+}

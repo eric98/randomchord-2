@@ -102,13 +102,14 @@
     return { boxes, due, unseen, next, total: qualities.length * roots.length };
   }
 
-  function degreeStats(mode) {
-    const agg = {};
-    for (const c of Object.values(deck)) {
-      if (c.mode !== mode) continue;
-      for (const [d, [h, t]] of Object.entries(c.deg)) { const a = agg[d] || [0, 0]; agg[d] = [a[0] + h, a[1] + t]; }
+  // Comptem tots els intents de la fitxa. Les puntuacions només en guarden els dotze últims.
+  function mostStudied(mode, qualities, limit) {
+    const cards = [];
+    for (const q of qualities) for (let pc = 0; pc < 12; pc++) {
+      const card = get(mode, q, pc);
+      if (card?.n > 0) cards.push({ q, pc, n: Number(card.n), last: card.last });
     }
-    return agg;
+    return cards.sort((a, b) => b.n - a.n || b.last - a.last).slice(0, limit);
   }
 
   function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
@@ -140,7 +141,7 @@
   function resetAll() { deck = {}; history = { sessions: [], days: {} }; save(KEY, deck); save(HKEY, history); }
 
   window.SRS = {
-    INTERVALS, DAY, get, ensure, review, buildQueue, pickReinforce, counts, degreeStats, shuffle,
+    INTERVALS, DAY, get, ensure, review, buildQueue, pickReinforce, counts, mostStudied, shuffle,
     addSession, streak, minutesToday, localDay, exportAll, importAll, resetAll,
     get deck() { return deck; }, get history() { return history; }
   };
