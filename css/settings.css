@@ -98,6 +98,7 @@
 }
 .settings-page .help:empty { display: none }
 .settings-page .help { max-width: 70ch }
+.settings-page #audio-reset-help { margin-block: .7em }
 .settings-page summary { cursor: pointer; padding: .4em 0; font-size: .9em; color: var(--cobalt) }
 .settings-page .pref-switch { cursor: pointer; min-height: 44px }
 .settings-page .pref-switch input { order: 1; background-color: #676353; font-size: .9em }

@@ -7,13 +7,17 @@
   const P = {
     on: false, level: 0, floor: defaultFloor, sens: 0.5, holdMs: 70, minF: 55, maxF: 1500, aec: false,
     onOnset: null, onPitch: null, midiOn: false, midiNames: [], error: null,
-    noSignal: false, muted: false, fallback: false, belowGate: false
+    noSignal: false, noisy: false, muted: false, fallback: false, denoise: false, belowGate: false
   };
   let stream = null, src = null, an = null, silent = null, buf, raw, stride, timer = 0, sr = 48000;
   let checkInput = null;
+  let nextAnalysis = 0;
   let cand = null, candSince = 0, stable = null, quietSince = 0;
 
   P.gate = () => Math.min(0.08, Math.max(0.0005, P.floor) * 2.2 * (1.7 - P.sens * 1.2));
+  // La mateixa escala de −60 a 0 dBFS al faristol i a Configuració.
+  P.meter = () => P.on && !P.muted && P.level > 0 ? Math.min(1, Math.max(0, 1 + Math.log10(P.level) / 3)) : 0;
+  P.usable = () => P.on && !P.muted && !P.noSignal && !P.noisy;
 
   P.start = async function (ctx, deviceId) {
     if (P.on) return true;
@@ -28,6 +32,8 @@
       track.onmute = track.onunmute = () => {
         P.muted = !!track.muted;
         stable = cand = null;
+        P.level = 0;
+        P.onPitch?.(null);
         P.onSignalChange?.();
       };
       src = ctx.createMediaStreamSource(stream);
@@ -57,7 +63,8 @@
     if (stream) stream.getTracks().forEach(t => { t.onended = t.onmute = t.onunmute = null; t.stop(); });
     src?.disconnect(); an?.disconnect(); silent?.disconnect();
     stream = src = an = silent = checkInput = null; stable = cand = null; quietSince = 0; P.level = 0;
-    P.noSignal = P.muted = P.fallback = P.belowGate = false;
+    P.noSignal = P.noisy = P.muted = P.fallback = P.denoise = P.belowGate = false;
+    nextAnalysis = 0;
     calib = null;
     if (P.onPitch) P.onPitch(null);
   };
@@ -65,36 +72,61 @@
     try { return (await navigator.mediaDevices.enumerateDevices()).filter(x => x.kind === 'audioinput'); } catch (e) { return []; }
   };
 
-  // Alguns dispositius obren la pista però només lliuren zeros amb l'eco desactivat.
-  // Qualsevol mostra real, encara que sigui inferior al llindar, descarta aquest cas.
+  // Una pista pot enviar només zeros o, a l’altre extrem, soroll fort sense
+  // cap altura. El primer senyal no nul només descarta el silenci inicial.
   function monitorInput(track, audio) {
     const start = performance.now();
-    let retried = false;
-    return (energy, now) => {
-      if (energy > 0) {
-        checkInput = null;
-        if (P.noSignal) { P.noSignal = false; P.onSignalChange?.(); }
-        return;
-      }
-      if (now - start >= 2000 && !retried && !audio.echoCancellation && track.applyConstraints &&
-          !track.muted && track.enabled !== false && !document.hidden) {
-        retried = true;
-        // Només canvia la pista en ús. No obrim cap altre dispositiu ni desem el canvi.
-        track.applyConstraints({ ...audio, echoCancellation: true }).then(() => {
-          if (stream?.getAudioTracks()[0] !== track) return;
-          P.fallback = true;
-          P.onSignalChange?.();
-        }).catch(() => { /* Si el dispositiu no admet el canvi, mantenim la pista original. */ });
-      }
-      if (now - start >= 5000 && !P.noSignal) {
-        P.noSignal = true;
+    let received = false, loudSince = null, loudFrames = 0, cleanSince = null;
+    const tried = new Set();
+    function recover(setting) {
+      if (tried.has(setting) || audio[setting] || !track.applyConstraints ||
+          track.muted || track.enabled === false || document.hidden) return;
+      tried.add(setting);
+      // Només modifiquem la pista activa, sense canviar preferències ni permisos.
+      track.applyConstraints({ ...audio, [setting]: true }).then(() => {
+        if (stream?.getAudioTracks()[0] !== track || track.getSettings?.()[setting] === false) return;
+        audio = { ...audio, [setting]: true };
+        if (setting === 'noiseSuppression') P.denoise = true;
+        else P.fallback = true;
         P.onSignalChange?.();
+      }).catch(() => { /* Si el navegador no ho admet, conservem la pista original. */ });
+    }
+    return (rms, now, pitched) => {
+      if (rms > 0) received = true;
+      if (!received && now - start >= 2000) recover('echoCancellation');
+      const silent = !received && now - start >= 5000;
+      // 0,12 era el sostre de l’antic indicador. Una nota forta i periòdica
+      // continua sent vàlida. Exigim lectures consecutives, també si el fil s’atura.
+      if (!pitched && !track.muted && P.level >= 0.12 && rms >= 0.08) {
+        if (loudSince === null) loudSince = now;
+        loudFrames++;
+      } else {
+        loudSince = null;
+        loudFrames = 0;
       }
+      // Si el filtre interromp la pista un instant, els zeros o una sola
+      // lectura neta no han de reactivar l’avaluació.
+      if (loudFrames || !rms || track.muted) cleanSince = null;
+      else if (cleanSince === null) cleanSince = now;
+      const noisy = P.noisy
+        ? cleanSince === null || now - cleanSince < (pitched ? 36 : 250)
+        : loudFrames >= 24 && now - loudSince >= 1200;
+      if (noisy) recover('noiseSuppression');
+      if (P.noisy === noisy && P.noSignal === silent) return;
+      P.noSignal = silent;
+      P.noisy = noisy;
+      if (calib && (silent || noisy)) calib = null;
+      P.onSignalChange?.();
     };
   }
 
   function loop() {
     if (!P.on) return;
+    const now = performance.now();
+    // El soroll sense període exigeix recórrer tots els retards de YIN.
+    // Mentre persisteix, el comprovem cada tres lectures per deixar marge a l’àudio.
+    if (P.noisy && now < nextAnalysis) return;
+    nextAnalysis = now + 36;
     an.getFloatTimeDomainData(raw);
     if (stride > 1) {
       // Mitjanes de blocs i filtre triangular per atenuar el soroll agut del micròfon.
@@ -115,26 +147,26 @@
     for (let i = 0; i < buf.length; i++) { sum += buf[i]; energy += buf[i] * buf[i]; }
     const rms = Math.sqrt(Math.max(0, energy / buf.length - (sum / buf.length) ** 2));
     P.level = P.level * 0.7 + rms * 0.3;
-    const now = performance.now();
-    if (checkInput) checkInput(rms, now);
     if (calib) calib.push(rms);
     // Sense calibratge, admetem notes fins a 12 dB més fluixes només si
     // són molt periòdiques. Respectem sempre el llindar mesurat amb la banda.
     const gate = P.gate(), faint = rms < gate;
     P.belowGate = rms < (P.floor === defaultFloor ? gate / 4 : gate);
-    const r = P.belowGate ? null : yin(buf, sr);
-    if (!r || (faint && r.clarity < 0.94) || r.f < P.minF * 0.99 || r.f > P.maxF * 1.01) {
+    const r = P.belowGate || P.muted ? null : yin(buf, sr);
+    const pitched = r && (!faint || r.clarity >= 0.94) && r.f >= P.minF * 0.99 && r.f <= P.maxF * 1.01;
+    checkInput(rms, now, pitched);
+    if (!pitched) {
       cand = null;
       if (!faint) quietSince = 0;
       else if (!quietSince) quietSince = now;
-      if (quietSince && now - quietSince > 60) stable = null;
+      if (P.noisy || (quietSince && now - quietSince > 60)) stable = null;
       if (P.onPitch) P.onPitch(null);
     } else {
       quietSince = 0;
       const mf = 69 + 12 * Math.log2(r.f / 440), m = Math.round(mf);
       if (P.onPitch) P.onPitch({ midi: m, cents: Math.round((mf - m) * 100), freq: r.f, clarity: r.clarity });
       if (cand !== m) { cand = m; candSince = now; }
-      else if (!calib && now - candSince >= P.holdMs && stable !== m) {
+      else if (!calib && P.usable() && now - candSince >= P.holdMs && stable !== m) {
         stable = m;
         if (P.onOnset) P.onOnset(m, 'mic', (now - candSince) / 1000 + buf.length / (2 * sr));
       }
@@ -166,7 +198,7 @@
   let calib = null;
   P.calibrate = function (ms) {
     return new Promise(res => {
-      if (!P.on) { res(null); return; }
+      if (!P.usable()) { res(null); return; }
       const samples = calib = [];
       setTimeout(() => {
         if (calib !== samples) { res(null); return; }

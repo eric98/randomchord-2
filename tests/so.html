@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 Eric G.
+     SPDX-License-Identifier: GPL-3.0-only -->
+<html lang="ca">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#06071c">
+  <title>Prova de so · RandomChord</title>
+  <style>
+    @font-face { font-family: RC; src: url(../assets/NotoSans-CondensedBlack.woff2) }
+    * { box-sizing: border-box }
+    body { margin: 0; background: #06071c; color: #fff8e9; font: 1rem/1.45 system-ui, sans-serif }
+    main { max-width: 40rem; margin: auto; padding: 1rem }
+    header, .line { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; flex-wrap: wrap }
+    header { margin-bottom: 1rem; color: #b9c1ff }
+    h1, b, button, output { font: 1.35rem/1.25 RC, sans-serif }
+    b, output { color: #fff100 }
+    h1, p { margin: 0 }
+    section { background: #0408bb; padding: 1rem 1.2rem }
+    .line { align-items: center }
+    output { font-size: clamp(2.4rem, 11vw, 4rem); font-variant-numeric: tabular-nums }
+    #status { font-weight: 700 }
+    .tests { padding: 1rem 1.2rem; background: #efe3c9; color: #06071c; display: grid; gap: .85rem }
+    button { text-align: left; background: #fff8e9; color: inherit; border: 2px solid; padding: .8rem; cursor: pointer }
+    button span { float: right; font: 600 1rem/1.6 system-ui, sans-serif }
+    button:disabled { opacity: .6; cursor: default }
+    button[aria-pressed=true] { background: #fff100; opacity: 1 }
+    footer { margin-top: 1rem; color: #b9c1ff }
+    @media (orientation: landscape) and (max-height: 490px) {
+      main { max-width: 60rem; display: grid; grid-template-columns: 2fr 3fr; padding: .65rem }
+      header, footer { grid-column: 1 / -1; margin: .25rem 0 }
+      .tests { gap: .5rem; padding: .7rem }
+      .line { display: block }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header><b>RandomChord</b><h1>Prova de so</h1></header>
+    <section>
+      <p>Swing · 260 bpm · 4/4 (2+2)</p>
+      <div class="line"><output aria-live="off" id="time">00:00</output><span>de 02:24</span></div>
+      <p id="status" role="status">Preparant l’acompanyament…</p>
+    </section>
+    <div class="tests">
+      <p>Comença amb el WAV. Deixa que acabi i després escolta el mateix fragment amb Web Audio.</p>
+      <button id="wav" type="button" disabled aria-pressed="false">1 · WAV <span>Escolta</span></button>
+      <button id="web" type="button" disabled aria-pressed="false">2 · Web Audio <span>Escolta</span></button>
+    </div>
+    <footer>Deixa aquesta pestanya visible i tanca les altres pestanyes que reprodueixin so. Anota en quin segon comencen els talls. La prova no fa servir el micròfon ni desa el progrés.</footer>
+  </main>
+  <script src="../js/theory.js"></script>
+  <script src="../js/audio.js"></script>
+  <script src="so.js"></script>
+</body>
+</html>

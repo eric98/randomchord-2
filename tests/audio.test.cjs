@@ -24,13 +24,21 @@ async function setup({ touch = false } = {}) {
       return { gain: param(), destinations: [],
         connect(dest) { this.destinations.push(dest); }, disconnect() { this.destinations.length = 0; } };
     }
-    createConvolver() { return this.createGain(); }
+    createConvolver() { this.convolver = this.createGain(); return this.convolver; }
+    createDelay() {
+      const delay = { ...this.createGain(), delayTime: param() };
+      (this.delays ??= []).push(delay);
+      return delay;
+    }
     createWaveShaper() { return this.createGain(); }
     createDynamicsCompressor() {
       return { ...this.createGain(), threshold: param(), ratio: param(), attack: param(), release: param() };
     }
     createBiquadFilter() { return { ...this.createGain(), frequency: param(), Q: param() }; }
-    createBuffer(_channels, frames) { return { getChannelData: () => new Float32Array(frames) }; }
+    createBuffer(channels, frames, sampleRate) {
+      const data = Array.from({ length: channels }, () => new Float32Array(frames));
+      return { sampleRate, getChannelData: i => data[i] };
+    }
     createBufferSource() {
       const pitch = [], clock = this;
       return {
@@ -204,7 +212,7 @@ test('Un bloqueig durant la preparació d’un compàs no fa coincidir els atacs
 
 test('En una pantalla tàctil el motor prepara el pols abans d’una pausa de 180 ms', async () => {
   const { audio, attacks, wake } = await setup({ touch: true });
-  assert.equal(audio.ctx().options.latencyHint, 'balanced');
+  assert.equal(audio.ctx().options.latencyHint, 'playback');
   audio.start(120, t => audio.click(t), 0.15);
   assert.deepEqual(attacks.map(a => a.t), [0.15]);
   wake(0.18);
@@ -214,6 +222,42 @@ test('En una pantalla tàctil el motor prepara el pols abans d’una pausa de 18
   assert.deepEqual(attacks.map(a => a.t), [0.15, 0.65]);
   assert.equal(audio.diagnostics().late, 0);
   assert.equal((await setup()).audio.ctx().options.latencyHint, 'interactive');
+});
+
+test('El piano mòbil conserva afinació i durada amb una font per tecla i reutilitza bucles sense salts', async () => {
+  const chord = { q: 'maj7', tones: [0, 4, 7, 11].map((semis, i) => ({ semis, deg: 2 * i + 1 })), tens: [] };
+  const desktop = await setup(), mobile = await setup({ touch: true });
+  assert.ok(desktop.audio.ctx().convolver);
+  assert.ok(!mobile.audio.ctx().convolver);
+  assert.deepEqual(mobile.audio.ctx().delays.map(d => d.delayTime.value), [0.019, 0.043]);
+  const banks = new Set();
+  for (const style of ['simple', 'reggae']) for (let root = 0; root < 12; root++) {
+    for (const { audio, attacks } of [desktop, mobile]) {
+      attacks.length = 0;
+      audio.scheduleChord({ style }, chord, root, 5, 4, 1, 0.5, [4], true);
+    }
+    const piano = mobile.attacks.filter(n => n.loop);
+    const oscillators = desktop.attacks.filter(n => n.frequency && !n.type);
+    assert.ok(piano.length >= 4);
+    assert.equal(oscillators.length, piano.length * 3);
+    for (const [i, note] of piano.entries()) {
+      const car = oscillators[i * 3];
+      assert.equal(note.t, car.t);
+      assert.equal(note.end, car.end);
+      const samples = note.buffer.getChannelData(0), rate = note.buffer.sampleRate;
+      const start = Math.round(note.loopStart * rate), end = Math.round(note.loopEnd * rate);
+      assert.equal(end, samples.length);
+      assert.ok(Math.abs(samples[start] - samples[end - 1]) < 0.13);
+      let cycles = 0;
+      for (let k = start; k < end; k++) {
+        if (samples[k] <= 0 && samples[k + 1 === end ? start : k + 1] > 0) cycles++;
+      }
+      const freq = cycles * rate / (end - start) * note.playbackRate.value;
+      assert.ok(Math.abs(freq - car.frequency.value) < 0.001);
+      banks.add(note.buffer);
+    }
+  }
+  assert.ok(banks.size <= 8);
 });
 
 test('El diagnòstic diferencia els retards del programa dels talls que mesura el navegador', async () => {

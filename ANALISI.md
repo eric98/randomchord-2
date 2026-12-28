@@ -314,6 +314,10 @@ Per exemple, si un músic falla G7 després de tres dies i l’encerta cinc vega
 
 Si durant els dos primers segons el micròfon només envia zeros, l’aplicació prova una vegada d’activar la cancel·lació d’eco a la mateixa pista. El canvi no es desa. Si al cap de cinc segons encara no arriba cap senyal, apareix un avís. Una entrada fluixa, per sota del llindar de detecció, també compta com a senyal.
 
+Si el nivell mitjà es manté per sobre de 0,12 RMS durant almenys 1,2 segons i 24 lectures consecutives sense una altura clara, l’aplicació demana una sola vegada la reducció de soroll a la pista activa. Durant la incidència, l’anàlisi passa de cada 12 a cada 36 ms. Se suspenen el calibratge i l’avaluació per micròfon fins que el senyal es recupera. Les notes MIDI continuen comptant. La barra mostra el nivell entre −60 i 0 dBFS.
+
+Als dispositius amb punter principal tàctil, el motor demana al navegador més marge per preparar la reproducció. Això pot afegir latència. Per reduir la feina durant cada compàs, el motor prepara els timbres del piano sintètic en iniciar l’àudio i simula la sala amb dues reflexions curtes. Els instruments enregistrats mantenen les seves mostres.
+
 En els modes **Acords** i **Permutacions**, el músic pot activar o desactivar el micròfon des de la pantalla principal, al costat de la nota detectada. El micròfon detecta una nota cada vegada. En un instrument polifònic cal arpegiar l’acord. Si els altaveus se senten massa pel micròfon, el calibratge també pot filtrar notes fluixes. Per comprovar la detecció convé començar amb auriculars.
 
 Les dades es desen al navegador per a cada origen web. Per passar de la prova local al domini públic o canviar de dispositiu, cal exportar el progrés i importar-lo al destí. L’aplicació no sincronitza dades entre dispositius ni desa gravacions.

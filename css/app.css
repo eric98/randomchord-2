@@ -283,6 +283,8 @@ main { min-height: 0; overflow: auto }
 .lvl { width: 3.8em; overflow: hidden }
 .lvl i { height: 100%; display: block; background: #147328; border-radius: inherit }
 .micbtn.on { color: #11652a } .micbtn.wait { opacity: .6 }
+.micbtn.unavailable { color: #9a4105 }
+.micbtn.unavailable .lvl i { background: currentColor }
 /* En repòs, la pista ocupa la fila de pulsacions sense tapar els graus. */
 #input-tip:not([hidden]) + .beats { display: none }
 #input-tip {

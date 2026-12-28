@@ -49,9 +49,9 @@
   const ALL_KEYS = Array.from({ length: 12 }, (_, i) => i);
   const DEF = {
     lang: 'ca', instr: 'C', clef: 'treble', notation: 'jazz',
-    mode: 'arp', permDegs: [1, 3, 5, 7], source: 'srs', prog: 'ii-V-I', progKeys: ALL_KEYS.slice(), keyMode: 'cycle',
+    mode: 'arp', permDegs: [1, 3, 5, 7, 9], source: 'srs', prog: 'ii-V-I', progKeys: ALL_KEYS.slice(), keyMode: 'cycle',
     custom: 'Em7 A7 |  Dmaj7 |  Dm7  G7 | Cmaj7 |\nCm7 F7 | B♭maj7 | Em7b5 A7 | Dmaj7',
-    quals: ['maj7', '7', 'm7', 'm7b5'], roots: ALL_KEYS.slice(),
+    quals: SESSION_QUALS.slice(), roots: ALL_KEYS.slice(),
     bpm: 80, beats: 4, groupings: {}, anticipation: '2', style: 'swing', advance: 'tempo', hints: 'never',
     permVoice: true, solo: 'off', soloVoice: 'guitar', articulation: 'free',
     vol: { master: 1, solo: 0.75, click: 0.6, bass: 0.8, keys: 0.6, drums: 0.55, perm: 0.65 },
@@ -79,10 +79,6 @@
   if ((S.v || 0) < 4) {
     // Actualitza només l’antic valor per defecte i conserva la resta de la mescla.
     if (S.vol.master === 0.85) S.vol.master = DEF.vol.master;
-  }
-  if ((S.v || 0) < 5) {
-    // Conserva els graus personalitzats i substitueix el valor inicial de la versió anterior.
-    if (S.permDegs.join() === '1,3,5,7,9') S.permDegs = DEF.permDegs;
   }
   if ((S.v || 0) < 6) S.aec = DEF.aec;
   if ((S.v || 0) < 7 || S.quals.some(q => !SESSION_QUALS.includes(q))) {
@@ -407,7 +403,7 @@
 
   // El permís MIDI per si sol no implica que hi hagi cap teclat connectat.
   const midiReady = () => Pi.midiOn && Pi.midiNames.length > 0;
-  const inputReady = () => (Pi.on && !Pi.noSignal && !Pi.muted) || midiReady();
+  const inputReady = () => Pi.usable() || midiReady();
   function newJudge(ch, solo = false) {
     const targets = chordTargets(ch);
     const hintVisible = S.hints === 'always';
@@ -510,7 +506,7 @@
       }
       if (!J.done && J.hit.size >= J.targets.length) { J.done = true; J.doneAt = performance.now(); onComplete(J); }
     }
-    if (src !== 'mic' && !Pi.on) {
+    if (src !== 'mic' && !Pi.usable()) {
       P.midiPc = pc;
       $('#heard').textContent = spellIn(writtenInfo(J?.ch), writtenPc(pc));
     }
@@ -967,10 +963,17 @@
       $('#w-error').hidden = false; $('#w-error').textContent = message;
     } else toast(message, 5000);
   }
+  let noiseNotice;
   Pi.onSignalChange = () => {
     inputChanged();
+    clearTimeout(noiseNotice);
     if (Pi.noSignal) micError('mic.noSignal');
-    else if ($('#w-error').textContent === t('mic.noSignal')) $('#w-error').hidden = true;
+    else if (Pi.noisy) {
+      // Donem temps a la pista per aplicar el filtre abans d’interrompre el músic.
+      noiseNotice = setTimeout(() => { if (Pi.noisy) micError('mic.noisy'); }, 1400);
+    } else if (['mic.noSignal', 'mic.noisy'].some(key => $('#w-error').textContent === t(key))) {
+      $('#w-error').hidden = true;
+    }
   };
   Pi.onEnded = () => { inputChanged(); micError('mic.failed'); };
   async function micToggle() {
@@ -980,7 +983,7 @@
   async function setMic(enabled) {
     micWanted = enabled;
     $('#w-error').hidden = true;
-    if (!enabled) { Pi.stop(); inputChanged(); return; }
+    if (!enabled) { clearTimeout(noiseNotice); Pi.stop(); inputChanged(); return; }
     if (Pi.on || openingMic) return;
     openingMic = true;
     inputChanged();
@@ -1020,6 +1023,7 @@
   async function calibrate(withBand) {
     if (S.mode === 'scale' || calibrating) return;
     if (!Pi.on) { await micToggle(); if (!Pi.on) return; }
+    if (!Pi.usable()) return;
     if (P.playing && !P.paused) pause();
     const out = $('#calib-res');
     calibrating = true;
@@ -1337,17 +1341,18 @@
     $('#ear').setAttribute('aria-disabled', String(disabled));
     b.disabled = disabled;
     $('#defaults-all').disabled = $('#defaults-mic').disabled = calibrating;
-    $('#b-calib').disabled = $('#b-calib2').disabled = disabled || calibrating;
+    $('#b-calib').disabled = $('#b-calib2').disabled = disabled || calibrating || (Pi.on && !Pi.usable());
     b.classList.toggle('on', Pi.on);
+    b.classList.toggle('unavailable', Pi.on && !Pi.usable());
     b.setAttribute('aria-label', t('s.device'));
     b.setAttribute('aria-pressed', String(Pi.on));
-    if (Pi.on) P.midiPc = null;
+    if (Pi.usable()) P.midiPc = null;
     else {
       $('#heard').textContent = P.midiPc == null ? '—' : spellIn(writtenInfo(P.judge?.ch), writtenPc(P.midiPc));
-      lastHeard = ''; lastCents = null; lastLevel = 0;
+      lastHeard = ''; lastCents = null;
       $('#heard-c').textContent = ''; $('#needle').className = 'idle';
     }
-    if (!Pi.on) $('#lvl').style.width = '0%';
+    if (!Pi.on) { lastLevel = 0; $('#lvl').style.width = '0%'; }
     b.title = t(disabled ? 'mic.unavailable' : Pi.on ? 'mic.off' : 'mic.on');
     const welcomeMic = $('#w-mic');
     welcomeMic.textContent = t(Pi.on ? 'mic.off' : 'mic.on');
@@ -1366,8 +1371,10 @@
     $('#w-midi-res').hidden = disabled || !midi;
     $('#ear').classList.toggle('off', !Pi.on);
     const notice = $('#mic-signal');
-    notice.hidden = !Pi.noSignal && !Pi.fallback;
-    notice.textContent = Pi.noSignal ? t('mic.noSignal') : Pi.fallback ? t('mic.fallback') : '';
+    const status = Pi.noSignal ? 'mic.noSignal' : Pi.noisy ? 'mic.noisy'
+      : Pi.denoise ? 'mic.denoise' : Pi.fallback ? 'mic.fallback' : null;
+    notice.hidden = !status;
+    notice.textContent = status ? t(status) : '';
     const ms = $('#micstat');
     if (ms) ms.innerHTML = `<span class="dot ${Pi.on ? 'on' : ''}"></span>${esc(Pi.on ? t('mic.statOn') : t('mic.statOff'))}` + (Pi.midiOn ? ` · MIDI: ${esc(midi)}` : '');
     renderMicReading();
@@ -1396,7 +1403,7 @@
     nextReading = performance.now() + 250;
     if ($('#v-ajustes').hidden) return;
     // La mateixa escala d'entrada que a Practicar, també durant el calibratge.
-    $('#mic-level').value = Pi.on && !Pi.noSignal ? Math.min(20, Math.round(Pi.level / 0.12 * 20)) : 0;
+    $('#mic-level').value = Math.round(Pi.meter() * 20);
     if (reading.hidden) return;
     const level = Pi.level > 0 ? Math.round(20 * Math.log10(Pi.level)) + ' dBFS' : '—';
     const status = P.pitch ? t('mic.detected') + ' · ' + Math.round(P.pitch.freq) + ' Hz'
@@ -1407,8 +1414,9 @@
   // El detector manté el seu propi ritme. Només repintem els indicadors que canvien.
   let lastHeard = '', lastCents = null, lastLevel = 0;
   function renderTuner() {
-    const level = Math.min(100, Math.round(Pi.level / 0.12 * 100));
+    const level = Math.round(Pi.meter() * 100);
     if (level !== lastLevel) { $('#lvl').style.width = level + '%'; lastLevel = level; }
+    if (!Pi.usable()) return;
     const p = P.pitch;
     const name = p ? spellIn(writtenInfo(P.judge?.ch), writtenPc(p.midi)) : '—';
     if (name !== lastHeard) { $('#heard').textContent = name; lastHeard = name; }
@@ -1421,9 +1429,11 @@
     nd.className = p ? (Math.abs(cents) <= 15 ? 'in' : 'off') : 'idle';
   }
   const diagnostics = $('#audio-diagnostics');
+  const canReleaseAudio = () => typeof A.ctx()?.close === 'function' && !openingMic && !calibrating && !P.starting && !reading;
   let nextDiagnostics = 0;
   function renderDiagnostics() {
     if (!diagnostics.open || $('#prefs-mic').hidden) return;
+    $('#audio-reset').disabled = !canReleaseAudio();
     const data = A.diagnostics();
     $('#audio-late').textContent = t('s.late', data);
     $('#audio-delay').textContent = t('s.delay', data);
@@ -1431,6 +1441,20 @@
     nextDiagnostics = performance.now() + 1000;
   }
   diagnostics.ontoggle = renderDiagnostics;
+  $('#audio-reset').onclick = async () => {
+    if (!canReleaseAudio()) return;
+    $('#audio-reset').disabled = true;
+    pause();
+    // L’acord anterior ja ha sonat i el límit temporal pertany al rellotge vell.
+    if (P.pending) { finalize(P.pending.judge); P.pending = null; }
+    if (P.judge && !P.judge.done) P.judge.listening = false;
+    if (Pi.on) await setMic(false);
+    try {
+      await A.release();
+      toast(t('s.audioReset'));
+    } catch { toast(t('audio.failed')); }
+    renderDiagnostics();
+  };
   function frame() {
     A.pump();
     if (document.body.dataset.view === 'practicar') {

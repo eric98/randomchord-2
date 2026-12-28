@@ -20,7 +20,7 @@ Per provar la detecció de notes amb **Cmaj7**, comença amb la reproducció atu
 
 1. Tria **Acords**. La primera vegada que entris a **Acords** o **Permutacions**, veuràs una pista al costat del micròfon. Pots tancar-la tocant qualsevol altre punt de la pantalla.
 2. Activa el micròfon o connecta un teclat MIDI. Amb el micròfon, posa’t auriculars perquè no capti l’acompanyament. L’aplicació t’ho recordarà la primera vegada que l’activis.
-3. Obre **Seqüència**, deixa marcats els graus **1, 3, 5 i 7** i selecciona **Fàcil** a **Canvi d’acord**. Si ja ets a **Progressions**, passa primer a **Aleatori** per veure aquest selector.
+3. Obre **Seqüència**, deixa marcats només els graus **1, 3, 5 i 7** i selecciona **Fàcil** a **Canvi d’acord**. Si ja ets a **Progressions**, passa primer a **Aleatori** per veure aquest selector.
 4. A **Ordre dels acords**, selecciona **Progressions**. A **Tipus**, tria **Progressió personalitzada** i escriu `Cmaj7`. A **En repetir**, tria **Següent per quartes**. Tanca **Seqüència** i prem **▶** a la barra inferior o la barra espaiadora. Amb el xifrat de jazz veuràs **CΔ7**. L’acord es mantindrà fins que l’hagis completat.
 
 Toca **do, mi, sol** i un altre **do** més agut. Veuràs tres graus marcats en verd, perquè repetir el do en una altra octava només compta una vegada. Toca **si** per completar l’acord.
@@ -149,6 +149,8 @@ Quan canvies d’estil, el tempo s’ajusta automàticament. Pots modificar-lo d
 
 A **Seqüència**, la reproducció s’atura si canvies **Ordre dels acords**, **Tipus**, **Tonalitat** o **En repetir**, o si edites la progressió personalitzada. També s’atura si canvies el solista a la pantalla principal. Prem **▶** per començar amb la nova configuració.
 
+El primer cop que obres RandomChord, tens seleccionats els graus **1, 3, 5, 7 i 9** i tots els tipus d’acord disponibles a **Seqüència**. **Acords** i **Permutacions** comparteixen aquesta tria. Si la canvies, el navegador la recorda.
+
 El **Cicle de quartes** comença en do de concert i recorre **C, F, B♭, E♭, A♭, D♭, F♯, B, E, A, D i G**. Pots triar els tipus d’acord. El filtre **Fonamentals** només apareix a **Aleatori** i **Repetició espaiada**.
 
 A **Aleatori** i a **Tonalitat a l’atzar**, les dotze opcions estan marcades per defecte. El navegador recorda la teva selecció i sempre en deixa almenys una de marcada. Els botons **Totes** i **Cap** només apareixen a **Repetició espaiada**.
@@ -219,8 +221,9 @@ Si actives el micròfon i la barra de nivell no es mou, comprova els permisos de
 
 Si la barra es mou però no apareixen notes, atura l’acompanyament, obre **Configuració → Escolta** i mantén una nota mentre mires la lectura del micròfon.
 
-- **Senyal per sota del llindar**. Puja la sensibilitat o prem **Calibrar soroll** i fes silenci durant dos segons.
+- **Senyal per sota del llindar**. Puja la sensibilitat o prem **Calibra el soroll** i fes silenci durant dos segons.
 - **Senyal sense una nota clara**. Prova una sola nota sostinguda, sense altres sons ni cancel·lació d’eco.
+- **Soroll fort sense cap nota clara**. El micròfon es torna taronja i l’avaluació per micròfon queda en pausa. RandomChord demana al navegador que redueixi el soroll només per a aquesta connexió. Quan el senyal es recupera, el micròfon torna a ser verd. Si l’avís persisteix, prova una altra entrada.
 - **Nota detectada**. Comprova que la freqüència es mantingui estable. Si no es registra l’encert, revisa el temps mínim de nota i, a Permutacions, l’ordre dels graus.
 
 Si sents cops mentre sona l’acompanyament, abaixa **Clic** a zero al mesclador. El compàs d’entrada se seguirà sentint. Si els cops continuen durant la roda, compara el resultat amb el micròfon apagat i encès, preferiblement amb auriculars amb cable.
@@ -230,7 +233,7 @@ Si sents interferències, obre **Configuració → Escolta → Diagnòstic d’�
 - **Atacs amb retard** indica quants sons ha preparat tard l’aplicació i quants ha descartat per evitar que sonin de cop. **Retard màxim** mostra el retard més llarg en mil·lisegons.
 - **Talls de sortida** indica quantes vegades el navegador s’ha quedat sense àudio a punt per reproduir. Si apareix **Sense dades del navegador**, aquesta mesura no està disponible.
 
-Pots consultar aquestes dades amb el micròfon apagat. Els comptadors es mantenen en memòria fins que recarregues o tanques la pàgina.
+Pots consultar aquestes dades amb el micròfon apagat. Si les interferències persisteixen, anota els valors i prem **Reinicia l’àudio** al mateix apartat. Es posa la pràctica en pausa, s’apaga el micròfon i es reinicien els comptadors. Prem **▶** per reprendre la progressió des de l’acord on eres. Si vols que es tornin a avaluar les notes, activa el micròfon o fes servir el MIDI.
 
 ## Execució en local
 

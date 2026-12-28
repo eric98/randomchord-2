@@ -49,6 +49,7 @@ function setup({ skipCountIn = false, ...settings } = {}, sampleRate = 48000,
   class AudioContext {
     sampleRate = sampleRate;
     state = 'running';
+    async close() { this.state = 'closed'; }
     get currentTime() { return time / 1000; }
     createGain() { return { gain: param(), connect() {}, disconnect() {} }; }
     createOscillator() {
@@ -134,7 +135,7 @@ function setup({ skipCountIn = false, ...settings } = {}, sampleRate = 48000,
   return { ctx, el, tick, sounds, storage, ...ctx.RC };
 }
 
-const fixed = { quals: ['maj7'], roots: [0], advance: 'complete', hints: 'never', welcomed: true };
+const fixed = { quals: ['maj7'], roots: [0], permDegs: [1, 3, 5, 7], advance: 'complete', hints: 'never', welcomed: true };
 
 test('Arrencada en català, migració i canvi d’idioma persistent', () => {
   const { ctx, S, el, set, storage } = setup();
@@ -170,6 +171,44 @@ test('El diagnòstic d’àudio es pot consultar sense micròfon i només s’ac
   tick(1050);
   assert.equal(el('audio-gaps').textContent, 'Talls de sortida · 3');
   assert.equal(ctx.Pitch.on, false);
+});
+
+test('Reiniciar l’àudio conserva la posició, tanca el micròfon i no puntua l’acord a mig fer', async () => {
+  const { ctx, el, tick, play, P, onNote, S, sounds } = setup({
+    ...melody, source: 'prog', prog: 'ii-V-I', beats: 2, mode: 'arp'
+  });
+  const engine = ctx.AudioEngine;
+  await el('b-mic').onclick();
+  await play();
+  const first = engine.ctx();
+  tick(1560);
+  assert.equal(P.line[0].pc, 7);
+  const chord = P.line[0], attempts = P.sess.n;
+  onNote(67, 'mic');
+  assert.equal(P.judge.hit.size, 1);
+  first.playbackStats = { underrunEvents: 2 };
+  ctx.location.hash = '#configuracio';
+  ctx.hashchange();
+  const panel = el('audio-diagnostics'), reset = el('audio-reset');
+  panel.open = true;
+  panel.ontoggle();
+  assert.equal(reset.disabled, false);
+  await reset.onclick();
+  assert.equal(first.state, 'closed');
+  assert.equal(reset.disabled, true);
+  assert.equal(ctx.Pitch.on, false);
+  assert.equal(engine.ctx(), null);
+  assert.ok(P.playing && P.paused && !engine.running());
+  assert.equal(engine.diagnostics().gaps, null);
+  const n = sounds.length;
+  tick(3000);
+  assert.equal(sounds.length, n);
+  await play();
+  tick(300);
+  assert.ok(engine.running() && engine.ctx() !== first && sounds.length > n);
+  assert.equal(P.line[0], chord);
+  assert.equal(P.sess.n, attempts);
+  assert.equal(S.bpm, 120);
 });
 
 test('Les repeticions i les octaves no sumen punts. Aturar conserva un acord parcial', async () => {
@@ -1305,11 +1344,31 @@ function setupGuide({ includeClick = false, ...settings } = {}) {
 const fundamentals = sounds => sounds.filter((_, i) => i % 2 === 0);
 const starts = sounds => fundamentals(sounds).map(note => Math.round(note.t * 1000));
 
+test('Acords i Permutacions comencen amb la novena i tots els tipus disponibles i conserven la tria desada', () => {
+  const { S, P, set, el, storage } = setup({}, 48000, new Map());
+  const degrees = [1, 3, 5, 7, 9];
+  const qualities = ['maj7', '7', '7b9', 'm7', 'm7b5', 'm7b5b9', '7#5', '7#5b9', 'mMaj7'];
+  for (const mode of ['arp', 'perm']) {
+    set('mode', mode);
+    assert.deepEqual(Array.from(S.permDegs), degrees);
+    assert.deepEqual(Array.from(S.quals), qualities);
+    assert.deepEqual(Array.from(P.judge.targets, x => x.deg).sort((a, b) => a - b), degrees);
+    assert.deepEqual(Array.from(el('f-degs').innerHTML.matchAll(/data-d="(\d+)" aria-pressed="true"/g), m => +m[1]), degrees);
+    assert.deepEqual(Array.from(el('f-qual').innerHTML.matchAll(/data-q="([^"]+)" aria-pressed="true"/g), m => m[1]), qualities);
+  }
+  const oldDegrees = [1, 3, 5, 7], oldQualities = ['maj7', '7', 'm7', 'm7b5'];
+  set('permDegs', oldDegrees);
+  set('quals', oldQualities);
+  const saved = setup({}, 48000, storage).S;
+  assert.deepEqual(Array.from(saved.permDegs), oldDegrees);
+  assert.deepEqual(Array.from(saved.quals), oldQualities);
+});
+
 test('Els dos modes comparteixen graus i es recuperen els ajustos antics', () => {
   for (const mode of ['guide', 'target', 'tens', 'order']) {
     const { S, el, ctx } = setup({ ...fixed, mode, v: 4, permDegs: [1, 3, 5, 7, 9] });
     assert.equal(S.mode, 'arp');
-    assert.deepEqual(Array.from(S.permDegs), [1, 3, 5, 7]);
+    assert.deepEqual(Array.from(S.permDegs), [1, 3, 5, 7, 9]);
     ctx.location.hash = '#progres'; ctx.hashchange();
     assert.deepEqual(Array.from(el('quick-mode').innerHTML.matchAll(/value="([^"]+)"/g), m => m[1]), ['arp', 'perm', 'scale']);
     assert.deepEqual(Array.from(el('g-mode').innerHTML.matchAll(/value="([^"]+)"/g), m => m[1]), ['arp', 'perm']);
@@ -3607,9 +3666,10 @@ test('Escolta indica si el nivell és baix, si falta una altura clara o si es de
   tick(350);
   assert.match(reading.textContent, /Nota detectada · 220 Hz/);
   assert.ok(meter.value > 0 && meter.value < 20);
+  const quiet = meter.value;
   ctx.amplitude = 0.4;
   tick(350);
-  assert.equal(meter.value, 20);
+  assert.ok(meter.value > quiet && meter.value < 20);
   set('lang', 'en');
   assert.match(reading.textContent, /Detected note/);
   ctx.location.hash = '#practicar'; ctx.hashchange();
@@ -3617,6 +3677,70 @@ test('Escolta indica si el nivell és baix, si falta una altura clara o si es de
   assert.equal(el('heard').textContent, 'A');
   await el('b-mic').onclick();
   assert.equal(reading.hidden, true);
+});
+
+async function noisyInput(ctx) {
+  const audio = await ctx.AudioEngine.ensure();
+  const normal = audio.createAnalyser();
+  let seed = 123;
+  audio.createAnalyser = () => ({
+    connect() {}, disconnect() {},
+    getFloatTimeDomainData(buf) {
+      if (ctx.frequency) return normal.getFloatTimeDomainData(buf);
+      for (let i = 0; i < buf.length; i++) {
+        seed = (1664525 * seed + 1013904223) >>> 0;
+        buf[i] = seed / 2 ** 31 - 1;
+      }
+    }
+  });
+}
+
+test('Si la reducció de soroll recupera la nota, el faristol la mostra sense reobrir el micròfon', async () => {
+  const { ctx, el, tick, S } = setup({ ...fixed, dev: 'integrat' });
+  await noisyInput(ctx);
+  let opens = 0;
+  const attempts = [];
+  const track = { stop() {}, async applyConstraints(opts) {
+    attempts.push(opts);
+    if (opts.noiseSuppression) ctx.frequency = 440;
+  } };
+  ctx.navigator.mediaDevices.getUserMedia = async () => {
+    opens++;
+    return { getAudioTracks: () => [track], getTracks: () => [track] };
+  };
+  await el('b-mic').onclick();
+  tick(1800);
+  await new Promise(setImmediate);
+  tick(2000);
+  assert.equal(opens, 1);
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].deviceId.ideal, 'integrat');
+  assert.equal(S.aec, false);
+  assert.ok(ctx.Pitch.usable());
+  assert.equal(el('b-calib').disabled, false);
+  assert.equal(el('heard').textContent, 'A');
+  assert.equal(el('mic-signal').textContent, ctx.I18N.ca['mic.denoise']);
+});
+
+test('Amb soroll fort sense altura s’atura l’avaluació del micròfon i el MIDI continua funcionant', async () => {
+  const { ctx, el, tick, play, P } = setup({ ...melody, beats: 2, mode: 'arp' });
+  await noisyInput(ctx);
+  await el('b-mic').onclick();
+  tick(1800);
+  assert.ok(ctx.Pitch.noisy);
+  assert.equal(el('heard').textContent, '—');
+  assert.equal(el('b-calib').disabled, true);
+  assert.equal(el('mic-signal').textContent, ctx.I18N.ca['mic.noisy']);
+  await play(); tick(2400);
+  assert.equal(P.sess.n, 0);
+  const keyboard = { name: 'Piano MIDI' };
+  await connectMidi(ctx, el, keyboard);
+  for (const note of P.judge.targets) keyboard.onmidimessage({ data: [0x90, 60 + note.pc, 110] });
+  tick(40);
+  assert.notEqual(el('heard').textContent, '—');
+  tick(960);
+  assert.equal(P.sess.pass, 1);
+  assert.equal(P.sess.fail, 0);
 });
 
 test('El soroll de fons per sota del llindar és un senyal vàlid i no activa la recuperació', async () => {
@@ -3645,7 +3769,7 @@ test('L’avís de silenci digital desapareix en arribar el primer senyal i no e
   assert.equal(el('w-error').hidden, false);
   assert.equal(el('w-error').textContent, ctx.I18N.ca['mic.noSignal']);
   assert.equal(el('mic-signal').textContent, ctx.I18N.ca['mic.noSignal']);
-  track.muted = false;
+  track.muted = false; track.onunmute();
   ctx.frequency = 440; tick(120);
   assert.equal(ctx.Pitch.noSignal, false);
   assert.equal(el('w-error').hidden, true);

@@ -19,9 +19,10 @@
     if (!ctx) {
       const Context = window.AudioContext || window.webkitAudioContext;
       // Als mòbils deixem marge al dispositiu per omplir el búfer de sortida.
-      ctx = new Context({ latencyHint: touch ? 'balanced' : 'interactive' });
+      ctx = new Context({ latencyHint: touch ? 'playback' : 'interactive' });
       buildMixer();
     }
+    const active = ctx;
     // El navegador pot deixar resume() pendent si bloqueja la sortida de so.
     // Permetem reintentar-ho amb un altre gest sense duplicar el mesclador.
     if (ctx.state !== 'running') {
@@ -35,15 +36,17 @@
         ]);
       } finally { clearTimeout(timer); }
     }
+    if (ctx !== active) throw new Error('Àudio reiniciat');
     if (!kitReady) kitReady = renderKit();
     await kitReady;
+    if (ctx !== active) throw new Error('Àudio reiniciat');
     return ctx;
   };
   A.ctx = () => ctx;
   A.now = () => (ctx ? ctx.currentTime : 0);
   A.outLat = () => (ctx ? (ctx.outputLatency || ctx.baseLatency || 0) : 0);
 
-  // Comptadors locals des de l’obertura de la pàgina. No guardem cap mostra
+  // Comptadors locals des de l’obertura del context. No guardem cap mostra
   // ni cap historial de notes. Només consultem el dispositiu en obrir el detall.
   const timing = { late: 0, skipped: 0, maxDelay: 0 };
   A.diagnostics = () => {
@@ -89,17 +92,36 @@
     backing = gainInto(master);
 
     // L’escolta de l’acord va directament al volum general.
-    const room = ctx.createConvolver();
-    room.buffer = impulse();
-    // El convolucionador normalitza l’RMS de l’impuls. Amb la meitat de mostres,
-    // compensem els 3 dB de diferència només al retorn de la sala.
-    room.connect(gainInto(backing, 0.22 * Math.SQRT2));
+    const room = createRoom();
     for (const bus of buses) vol[bus] = gainInto(backing);
     vol.keys.connect(gainInto(room, 0.35));
     vol.drums.connect(gainInto(room, 0.18));
     vol.solo.connect(gainInto(room, 0.32));
     inputs = openInputs();
     A.applyVolumes(levels);
+  }
+
+  function createRoom() {
+    if (touch) {
+      // Dues reflexions curtes i sense realimentació estalvien la convolució
+      // estèreo contínua. El senyal directe conserva l’atac i el volum.
+      const room = ctx.createBiquadFilter();
+      room.type = 'lowpass';
+      room.frequency.value = 4200;
+      for (const [seconds, level] of [[0.019, 0.12], [0.043, 0.075]]) {
+        const delay = ctx.createDelay(0.05);
+        delay.delayTime.value = seconds;
+        room.connect(delay);
+        delay.connect(gainInto(backing, level));
+      }
+      return room;
+    }
+    const room = ctx.createConvolver();
+    room.buffer = impulse();
+    // El convolucionador normalitza l’RMS de l’impuls. Amb la meitat de mostres,
+    // compensem els 3 dB de diferència només al retorn de la sala.
+    room.connect(gainInto(backing, 0.22 * Math.SQRT2));
+    return room;
   }
 
   A.applyVolumes = function (values) {
@@ -188,6 +210,11 @@
   }
 
   async function renderKit() {
+    if (touch && !pianoBank.size) {
+      for (const base of [150, 210, 300, 420]) {
+        pianoBank.set(base, [pianoBuffer(base, 0.48), pianoBuffer(base, 0.7)]);
+      }
+    }
     const metal = (oc, out, base, dur, peak) => {
       const g = oc.createGain(); strike(g, peak, 0.002, dur);
       const hp = oc.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 6500;
@@ -298,20 +325,56 @@
     for (const o of [o1, o2]) { o.start(t); o.stop(end + 0.25); }
     return voice([o1, o2], g.gain, releaseAt, 0.035, 0.25);
   }
-  function ep(m, t, dur, v) {
-    const f = mtof(m), car = ctx.createOscillator(), mod = ctx.createOscillator(), mg = ctx.createGain();
+  function pianoOscillators(f, t, v, output) {
+    const car = ctx.createOscillator(), mod = ctx.createOscillator(), mg = ctx.createGain();
     car.frequency.value = f; mod.frequency.value = f;
     mg.gain.setValueAtTime(f * 1.6 * v, t); mg.gain.exponentialRampToValueAtTime(f * 0.08 + 1, t + 0.7);
     mod.connect(mg); mg.connect(car.frequency);
     const tine = ctx.createOscillator(), tg = ctx.createGain(); tine.frequency.value = f * 7.1;
     tg.gain.setValueAtTime(0.03 * v, t); tg.gain.exponentialRampToValueAtTime(floorGain, t + 0.12);
-    const g = ctx.createGain(), end = t + Math.max(0.1, dur);
+    car.connect(output); tine.connect(tg); tg.connect(output);
+    return [car, mod, tine];
+  }
+
+  // Al mòbil sintetitzem el timbre FM una vegada per registre i intensitat.
+  // A partir de 0,7 s la modulació és constant. Cada bucle de 0,1 s conté
+  // un nombre enter de períodes de la portadora i de la moduladora.
+  const pianoBank = new Map();
+  function pianoBuffer(base, strength) {
+    const rate = 24000, step = 2 * Math.PI * base / rate;
+    const buffer = ctx.createBuffer(1, rate * 0.8, rate);
+    const data = buffer.getChannelData(0);
+    let phase = 0, depth = 1.6 * strength, tine = 0.03 * strength;
+    const decay = ((0.08 + 1 / base) / depth) ** (1 / (0.7 * rate));
+    const fade = (floorGain / tine) ** (1 / (0.12 * rate));
+    for (let i = 0; i < data.length; i++) {
+      data[i] = Math.sin(phase);
+      if (i < 0.12 * rate) {
+        data[i] += tine * Math.sin(i * step * 7.1);
+        tine *= fade;
+      }
+      phase += step * (1 + depth * Math.sin(i * step));
+      if (i < 0.7 * rate) depth *= decay;
+    }
+    return buffer;
+  }
+  function pianoSample(f, v, output) {
+    const base = f < 180 ? 150 : f < 250 ? 210 : f < 355 ? 300 : 420;
+    const source = ctx.createBufferSource();
+    source.buffer = pianoBank.get(base)[v < 0.58 ? 0 : 1];
+    source.loop = true; source.loopStart = 0.7; source.loopEnd = 0.8;
+    source.playbackRate.value = f / base;
+    source.connect(output);
+    return [source];
+  }
+  function ep(m, t, dur, v) {
+    const g = gainInto(inputs.keys), end = t + Math.max(0.1, dur);
+    const nodes = touch ? pianoSample(mtof(m), v, g) : pianoOscillators(mtof(m), t, v, g);
     attack(g.gain, t, 0.16 * v, 0.006);
     g.gain.exponentialRampToValueAtTime(0.05 * v, Math.min(t + 1.6, end - 0.01)); g.gain.setTargetAtTime(floorGain, end, 0.09);
-    car.connect(g); tine.connect(tg); tg.connect(g); g.connect(inputs.keys);
-    releaseOutput(car, g);
-    for (const o of [car, mod, tine]) { o.start(t); o.stop(end + 0.6); }
-    return voice([car, mod, tine], g.gain, end, 0.09, 0.6);
+    releaseOutput(nodes[0], g);
+    for (const o of nodes) { o.start(t); o.stop(end + 0.6); }
+    return voice(nodes, g.gain, end, 0.09, 0.6);
   }
   function marimba(m, t, dur) {
     const nodes = [];
@@ -620,6 +683,19 @@
   A.stop = function () {
     T.on = false; clearInterval(T.timer); uiQueue.length = 0;
     clearSounds(A.now());
+  };
+  // El proper gest obrirà un context nou. Les mostres ja preparades es poden
+  // reutilitzar, però cap node ni cap esdeveniment del rellotge anterior.
+  A.release = async function () {
+    if (!ctx) return;
+    const previous = ctx;
+    A.stop();
+    sustained.length = 0;
+    A.previewUntil = 0;
+    ctx = master = backing = inputs = null;
+    for (const bus of buses) delete vol[bus];
+    timing.late = timing.skipped = timing.maxDelay = 0;
+    if (previous.state !== 'closed') await previous.close();
   };
   A.retime = function (oldBpm, bpm, sequences) {
     if (!ctx || oldBpm === bpm) return;

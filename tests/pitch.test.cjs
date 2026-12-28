@@ -14,7 +14,7 @@ async function microphone(sampleRate = 48000) {
   const attacks = [], window = {}, track = { stop() {} };
   const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
   script.runInNewContext({
-    window, performance: { now: () => time },
+    window, document: { hidden: false }, performance: { now: () => time },
     navigator: { mediaDevices: { getUserMedia: async () => stream } },
     setInterval(fn) { tick = fn; }, clearInterval() {},
     setTimeout(fn) { finish = fn; }
@@ -39,7 +39,7 @@ async function microphone(sampleRate = 48000) {
     for (let i = 0; i < frames; i++) { time += 12; tick(); }
     return last;
   }
-  return { pitch, feed, attacks, finish: () => finish() };
+  return { pitch, feed, attacks, track, finish: () => finish() };
 }
 
 test('El detector conserva el registre i l’afinació en reduir el mostreig intern', async () => {
@@ -78,6 +78,57 @@ test('El soroll no genera notes i una nota amb soroll afegit conserva l’altura
   assert.deepEqual(attacks, []);
   assert.equal(feed(220, 0.1, { noise: 0.075 }).midi, 57);
   assert.deepEqual(attacks, [57]);
+});
+
+test('El soroll fort sostingut activa un únic reintent a la mateixa pista i el detector es recupera', async () => {
+  const { pitch, feed, attacks, track, finish } = await microphone();
+  const retries = [];
+  track.applyConstraints = async options => { retries.push(options); };
+  feed(0, 0, { noise: 0.0001 });
+  const calibration = pitch.calibrate();
+  feed(220, 0.1, { noise: 0.5, frames: 180 });
+  await new Promise(setImmediate);
+  assert.ok(pitch.noisy && pitch.denoise && !pitch.noSignal && !pitch.usable());
+  finish();
+  assert.equal(await calibration, null);
+  assert.equal(pitch.floor, 0.004);
+  feed(0, 0, { noise: 0.75, frames: 350 });
+  assert.deepEqual(attacks, []);
+  assert.equal(retries.length, 1);
+  assert.deepEqual({ ...retries[0] }, { channelCount: 1, autoGainControl: false, echoCancellation: false, noiseSuppression: true });
+  feed(0, 0, { frames: 40 });
+  feed(220, 0.1, { frames: 3 });
+  assert.ok(pitch.noisy && !pitch.usable());
+  assert.equal(feed(220, 0.1, { noise: 0.1 }).midi, 57);
+  assert.ok(!pitch.noisy && pitch.usable());
+  assert.deepEqual(attacks, [57]);
+  pitch.stop();
+  assert.ok(!pitch.noisy && !pitch.denoise);
+});
+
+test('Les notes fortes i el soroll breu no canvien la captació ni omplen el mesurador', async () => {
+  const { pitch, feed, attacks, track } = await microphone();
+  let retries = 0;
+  track.applyConstraints = async () => { retries++; };
+  feed(0, 0, { noise: 0.8, frames: 80 });
+  assert.equal(feed(440, 0.8, { frames: 200 }).midi, 69);
+  assert.ok(pitch.meter() > 0.8 && pitch.meter() < 1);
+  assert.ok(pitch.usable());
+  assert.equal(retries, 0);
+  assert.deepEqual(attacks, [69]);
+});
+
+test('Si el navegador rebutja la reducció de soroll, el micròfon continua disponible en tornar el senyal', async () => {
+  const { pitch, feed, attacks, track } = await microphone(44100);
+  let retries = 0;
+  track.applyConstraints = async () => { retries++; throw new Error('No admès'); };
+  feed(0, 0, { noise: 0.8, frames: 400 });
+  await new Promise(setImmediate);
+  assert.ok(!pitch.usable() && pitch.on && !pitch.denoise);
+  assert.equal(retries, 1);
+  assert.equal(feed(440, 0.05).midi, 69);
+  assert.ok(pitch.usable());
+  assert.deepEqual(attacks, [69]);
 });
 
 test('El desplaçament continu no infla el calibratge i es respecta el llindar mesurat', async () => {
